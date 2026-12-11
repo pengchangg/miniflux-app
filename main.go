@@ -3,12 +3,19 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
+	"miniflux/internal/htmlmd"
+	"miniflux/internal/images"
 	"miniflux/internal/minifluxapi"
 	"miniflux/internal/settings"
 	"miniflux/internal/store"
@@ -28,9 +35,12 @@ type app struct {
 	connecting *ui.Signal[bool]
 	connectErr *ui.Signal[string]
 
-	// The local copy and the server it comes from.
+	// The local copy, the server it comes from, the reader's pictures and
+	// its Markdown options.
 	db     *store.Store
 	client *minifluxapi.Client
+	images *images.Cache
+	md     *markdown.Options
 
 	// What the panes show.
 	cats     *ui.Signal[[]store.Category]
@@ -127,9 +137,17 @@ func (a *app) open(server, token string) {
 			fail(err)
 			return
 		}
+		cacheDir, err := mygo.App.Path(mygo.PathCache)
+		if err != nil {
+			fail(err)
+			return
+		}
+		imgs := images.New(filepath.Join(cacheDir, "images"),
+			&http.Client{Transport: netproxy.Transport(), Timeout: 30 * time.Second})
 		a.update(func() {
 			a.db = db
 			a.client = client
+			a.images = imgs
 			a.reload()
 			a.configured.Set(true)
 			a.connectErr.Set("")
@@ -220,6 +238,28 @@ func (a *app) loadCurrent(id int64) {
 		return
 	}
 	a.current.Set(e)
+	// The reader shows Markdown: convert the HTML once, in the background,
+	// and keep it in the copy for the next time.
+	if e.ContentMD == "" && e.ContentHTML != "" {
+		entry := e
+		a.run(func() {
+			md, err := htmlmd.Convert(entry.ContentHTML, entry.URL)
+			if err != nil {
+				return
+			}
+			if err := a.db.SetContent(context.Background(), entry.ID, md); err != nil {
+				return
+			}
+			a.update(func() {
+				if a.selected.Peek() != entry.ID {
+					return
+				}
+				if updated, err := a.db.Entry(context.Background(), entry.ID); err == nil {
+					a.current.Set(updated)
+				}
+			})
+		})
+	}
 }
 
 // resume connects with the stored token as the window opens, so that the

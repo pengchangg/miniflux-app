@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -190,6 +191,10 @@ func TestShellWithData(t *testing.T) {
 	if !tt.HasText("hello world") {
 		t.Errorf("no plain summary in texts %q", tt.Texts())
 	}
+	// The HTML was converted and stored for the reader.
+	if md := a.current.Peek().ContentMD; md != "release" {
+		t.Errorf("converted Markdown = %q, want release", md)
+	}
 
 	if err := tt.Click("Generics 来了"); err != nil {
 		t.Fatal(err)
@@ -200,6 +205,10 @@ func TestShellWithData(t *testing.T) {
 	}
 	if got := a.current.Peek().Title; got != "Generics 来了" {
 		t.Errorf("reader after the click shows %q", got)
+	}
+	// The bold of the entry becomes Markdown.
+	if md := a.current.Peek().ContentMD; !strings.Contains(md, "**world**") {
+		t.Errorf("converted Markdown after the click = %q", md)
 	}
 	noUntracked(t, tt)
 }
