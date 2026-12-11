@@ -22,6 +22,7 @@ The product plan is [docs/miniflux-client-plan.md](docs/miniflux-client-plan.md)
 
 - `main.go` is the window: `app` holds the state in signals (`configured` switches onboarding and shell), `view` makes the interface once, `onboarding` is the login placeholder, `shell` is the three-pane layout, `menu` builds the application menu, `main` sets it up.
 - `ui.go` holds the sizes and looks the window shares: `sideWidth`, `listWidth`, `listRowH` and the text styles, plus `placeholder` for panes a later stage fills.
+- `internal/settings` keeps `config.json` in `mygo.App.Path(mygo.PathUserData)` and the API token in `mygo.Secrets` (a file beside the config where the system has no credential store): `Load`, `(Config).Save`, `NormalizeServer`, `Token`, `SetToken`, `ClearToken`.
 - `mygo.json` is the app identity and build config: name `Miniflux`, identifier `com.example.miniflux`, version `0.1.0`, `out` `build`.
 - `resources/icon.png` is the app icon; files there ship inside the app.
 - `.agents/skills/mygo-skills/` points agents at the CLI's guidance; `go tool mygo install-skills` refreshes it.

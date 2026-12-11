@@ -104,10 +104,10 @@
   - URL 规范化：去尾部 `/`、缺 scheme 时补 `https://`、拒绝非 http(s)。
   - `mygo.ErrSecretNotFound` → 视为未登录；`errors.ErrUnsupported` → 降级为配置文件内保存并在界面提示风险。
 - **验收**：
-  - [ ] 配置写入后重启可读回；缺省字段回落到默认值。
-  - [ ] token 走凭据库，配置文件中没有明文 token。
-  - [ ] 非法 URL（`file://`、`javascript:`、空）被拒绝并给出原因。
-  - [ ] 单测覆盖：读写、默认值、URL 规范化、token 降级路径。
+  - [x] 配置写入后重启可读回；缺省字段回落到默认值。
+  - [x] token 走凭据库，配置文件中没有明文 token。
+  - [x] 非法 URL（`file://`、`javascript:`、空）被拒绝并给出原因。
+  - [x] 单测覆盖：读写、默认值、URL 规范化、token 降级路径。
 - **产出提交**：`feat: 配置与凭据存储`
 
 ### P2 · 登录与 API 封装（M0）
@@ -350,3 +350,5 @@
 
 - 2026-12-11：确立三项决策（本仓库改造、原生 Markdown、仅 Windows），把原计划拆成 P0–P12 分步文档。
 - 2026-12-11：P0 完成——应用改名 Miniflux（`com.example.miniflux`）、三栏外壳与菜单骨架、模块名改为 `miniflux`；构建、测试、`mygo vet` 通过，窗口状态持久化已验证。下一步 P1。
+- 2026-12-11：P1 完成——`internal/settings`（配置与凭据存储、URL 规范化、降级路径）；引入 `miniflux.app/v2` v2.3.6，Go 的 MVS 连带升级 golang.org/x/*，构建与测试通过。下一步 P2。
+
