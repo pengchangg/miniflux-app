@@ -57,21 +57,28 @@ func (a *app) connect() {
 	a.connectErr.Set("")
 	a.connecting.Set(true)
 	a.run(func() {
-		err := a.check(context.Background(), server, token)
+		if err := a.check(context.Background(), server, token); err != nil {
+			a.update(func() {
+				a.connecting.Set(false)
+				a.connectErr.Set(hint(err))
+			})
+			return
+		}
+		if err := a.persist(server, token); err != nil {
+			a.update(func() {
+				a.connecting.Set(false)
+				a.connectErr.Set("保存失败：" + err.Error())
+			})
+			return
+		}
 		a.update(func() {
 			a.connecting.Set(false)
-			if err != nil {
-				a.connectErr.Set(hint(err))
-				return
-			}
-			if err := a.persist(server, token); err != nil {
-				a.connectErr.Set("保存失败：" + err.Error())
-				return
-			}
 			a.cfg.ServerURL = server
 			a.token.Set("")
-			a.configured.Set(true)
 		})
+		// Opening the copy and syncing changes signals of its own, so it
+		// runs outside the update above rather than inside it.
+		a.afterLogin(server, token)
 	})
 }
 

@@ -20,8 +20,9 @@ The product plan is [docs/miniflux-client-plan.md](docs/miniflux-client-plan.md)
 
 ## Layout
 
-- `main.go` is the window: `app` holds the state in signals (`configured` switches onboarding and shell), `view` makes the interface once, `shell` is the three-pane layout, `resume` connects with the stored token at startup, `menu` builds the application menu, `main` sets it up.
+- `main.go` is the window and its state: `app` holds every signal (login, the local copy, the panes), `open` opens the SQLite file and starts `sync.Bootstrap`, `reload`/`reloadEntries`/`loadCurrent` query it, `resume` connects with the stored token at startup, `menu` builds the application menu, `main` sets it up.
 - `ui.go` holds the sizes and looks the window shares: `sideWidth`, `listWidth`, `listRowH` and the text styles, plus `placeholder` for panes a later stage fills.
+- `view_shell.go`, `view_sidebar.go`, `view_entries.go` are the three panes: the sidebar of views/categories/feeds (`ui.Sidebar`, badges for unread), the virtualized entry list (`ui.List`, one row per entry with a dot, the title, its feed and age), and the reader, which shows the selected entry (`app.current`).
 - `view_onboarding.go` is the login form: `onboarding` draws the two fields, `connect` checks them off the main thread and saves, `resume` connects with the stored token as the window opens, `hint` maps the API errors to what the form says.
 - `internal/minifluxapi` wraps the official client: `New` builds it with the app's transport, `Me` checks the token, and its errors are `ErrUnauthorized`, `ErrUnreachable` and `ErrServer` (the wrapper probes `/v1/me` once to tell them apart).
 - `internal/store` is the offline copy: `Open` creates or migrates the SQLite file (pure Go `modernc.org/sqlite`, no cgo and no runtime download — the MyGo `plugins/sqlite` needs a downloaded native module, which this machine cannot fetch), then `ReplaceCategories`, `ReplaceFeeds`, `UpsertEntries`, `Entries(Filter)`, `Entry`, `SetStatus`, `SetStarred`, `SetContent`, `UnreadCount`, and the `outbox` queue (`Enqueue`, `NextOutbox`, `DoneOutbox`, `RetryOutbox`).

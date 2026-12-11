@@ -3,35 +3,54 @@ package main
 import (
 	"context"
 	"log"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"miniflux/internal/minifluxapi"
 	"miniflux/internal/settings"
+	"miniflux/internal/store"
+	"miniflux/internal/sync"
 )
 
-// app is the state the window shows. The later stages add the store and
-// the sync engine here; the interface follows its signals.
+// app is the state the window shows: the configuration, the server, the
+// local copy, and the signals the interface follows.
 type app struct {
 	win *mygo.Window
 	cfg settings.Config
 
-	// server and token are what the form says; configured switches the
-	// window from onboarding to the shell.
+	// The login form.
 	server     *ui.Signal[string]
 	token      *ui.Signal[string]
 	configured *ui.Signal[bool]
 	connecting *ui.Signal[bool]
 	connectErr *ui.Signal[string]
 
+	// The local copy and the server it comes from.
+	db     *store.Store
+	client *minifluxapi.Client
+
+	// What the panes show.
+	cats     *ui.Signal[[]store.Category]
+	feeds    *ui.Signal[[]store.Feed]
+	entries  *ui.Signal[[]store.Entry]
+	scope    *ui.Signal[string]
+	selected *ui.Signal[int64]
+	current  *ui.Signal[store.Entry]
+	loading  *ui.Signal[bool]
+	loadErr  *ui.Signal[string]
+
 	// check tells whether the server answers with the token, persist
-	// remembers both, and run starts work that talks to the network:
-	// a goroutine in the app, inline in tests.
-	check   func(ctx context.Context, server, token string) error
-	persist func(server, token string) error
-	// tokenOf returns the stored token of a server.
-	tokenOf func(server string) (string, error)
-	run     func(fn func())
+	// remembers both, afterLogin opens the copy and syncs it, and run
+	// starts work that talks to the network: a goroutine in the app,
+	// inline in tests.
+	check      func(ctx context.Context, server, token string) error
+	persist    func(server, token string) error
+	tokenOf    func(server string) (string, error)
+	afterLogin func(server, token string)
+	run        func(fn func())
 }
 
 func newApp() *app {
@@ -46,11 +65,22 @@ func newApp() *app {
 		configured: ui.NewSignal(false),
 		connecting: ui.NewSignal(false),
 		connectErr: ui.NewSignal(""),
-		check:      checkServer,
-		persist:    persistLogin,
-		tokenOf:    settings.Token,
-		run:        func(fn func()) { go fn() },
+
+		cats:     ui.NewSignalFunc[[]store.Category](nil, nil),
+		feeds:    ui.NewSignalFunc[[]store.Feed](nil, nil),
+		entries:  ui.NewSignalFunc[[]store.Entry](nil, nil),
+		scope:    ui.NewSignal("unread"),
+		selected: ui.NewSignal(int64(0)),
+		current:  ui.NewSignal(store.Entry{}),
+		loading:  ui.NewSignal(false),
+		loadErr:  ui.NewSignal(""),
+
+		check:   checkServer,
+		persist: persistLogin,
+		tokenOf: settings.Token,
+		run:     func(fn func()) { go fn() },
 	}
+	a.afterLogin = a.open
 	if err != nil {
 		a.connectErr.Set("读取配置失败：" + err.Error())
 	}
@@ -67,6 +97,131 @@ func (a *app) update(fn func()) {
 	fn()
 }
 
+// open opens the local copy, shows it, and syncs it with the server.
+func (a *app) open(server, token string) {
+	a.update(func() {
+		a.loading.Set(true)
+		a.loadErr.Set("")
+	})
+	a.run(func() {
+		ctx := context.Background()
+		fail := func(err error) {
+			a.update(func() {
+				a.loading.Set(false)
+				a.loadErr.Set(err.Error())
+				a.connectErr.Set(hint(err))
+			})
+		}
+		dir, err := mygo.App.Path(mygo.PathUserData)
+		if err != nil {
+			fail(err)
+			return
+		}
+		db, err := store.Open(ctx, dir+"/miniflux.db")
+		if err != nil {
+			fail(err)
+			return
+		}
+		client, err := minifluxapi.New(server, token)
+		if err != nil {
+			fail(err)
+			return
+		}
+		a.update(func() {
+			a.db = db
+			a.client = client
+			a.reload()
+			a.configured.Set(true)
+			a.connectErr.Set("")
+			a.loading.Set(false)
+		})
+		if _, err := sync.Bootstrap(ctx, client, db, a.cfg.PageSize); err != nil {
+			a.update(func() {
+				a.loadErr.Set(hint(err))
+				a.loading.Set(false)
+			})
+			return
+		}
+		a.update(func() {
+			a.loadErr.Set("")
+			a.reload()
+		})
+	})
+}
+
+// reload reads the sidebar's data and the list from the local copy.
+func (a *app) reload() {
+	if a.db == nil {
+		return
+	}
+	ctx := context.Background()
+	categories, err := a.db.Categories(ctx)
+	if err != nil {
+		a.loadErr.Set(err.Error())
+		return
+	}
+	a.cats.Set(categories)
+	feeds, err := a.db.Feeds(ctx)
+	if err != nil {
+		a.loadErr.Set(err.Error())
+		return
+	}
+	a.feeds.Set(feeds)
+	a.reloadEntries()
+}
+
+// reloadEntries queries the entries of the chosen view.
+func (a *app) reloadEntries() {
+	if a.db == nil {
+		return
+	}
+	ctx := context.Background()
+	f := store.Filter{Limit: a.cfg.PageSize}
+	v := a.scope.Peek()
+	switch {
+	case v == "unread":
+		f.Status = "unread"
+	case v == "starred":
+		f.Starred = true
+	case strings.HasPrefix(v, "feed:"):
+		if id, err := strconv.ParseInt(strings.TrimPrefix(v, "feed:"), 10, 64); err == nil {
+			f.FeedID = id
+		}
+	}
+	entries, err := a.db.Entries(ctx, f)
+	if err != nil {
+		a.loadErr.Set(err.Error())
+		return
+	}
+	a.entries.Set(entries)
+	for _, e := range entries {
+		if e.ID == a.selected.Peek() {
+			return
+		}
+	}
+	if len(entries) == 0 {
+		a.selected.Set(0)
+		a.current.Set(store.Entry{})
+		return
+	}
+	a.selected.Set(entries[0].ID)
+	a.loadCurrent(entries[0].ID)
+}
+
+// loadCurrent reads the selected entry for the reader.
+func (a *app) loadCurrent(id int64) {
+	if a.db == nil || id == 0 {
+		a.current.Set(store.Entry{})
+		return
+	}
+	e, err := a.db.Entry(context.Background(), id)
+	if err != nil {
+		a.current.Set(store.Entry{})
+		return
+	}
+	a.current.Set(e)
+}
+
 // resume connects with the stored token as the window opens, so that the
 // app shows the shell rather than the form.
 func (a *app) resume() {
@@ -79,39 +234,22 @@ func (a *app) resume() {
 		return
 	}
 	a.run(func() {
-		err := a.check(context.Background(), server, token)
-		a.update(func() {
-			if err != nil {
-				a.connectErr.Set(hint(err))
-				return
-			}
-			a.configured.Set(true)
-		})
+		if err := a.check(context.Background(), server, token); err != nil {
+			a.update(func() { a.connectErr.Set(hint(err)) })
+			return
+		}
+		a.afterLogin(server, token)
 	})
 }
 
 // view makes the window's interface. It runs once, as the window opens.
 func (a *app) view() {
+	ui.Watch(a.selected.Get, func(id, _ int64) { a.loadCurrent(id) })
+	ui.Watch(a.scope.Get, func(_, _ string) { a.reloadEntries() })
 	ui.Show(func() bool { return !a.configured.Get() }, func() {
 		a.onboarding()
 	}, func() {
 		a.shell()
-	})
-}
-
-// shell is the three-pane window the client grows into: the sidebar of
-// categories and feeds, the list of entries, and the reader.
-func (a *app) shell() {
-	ui.Row().Style(window).Children(func() {
-		ui.Column().Style(side).Children(func() {
-			placeholder("分类与订阅源")
-		})
-		ui.Column().Style(entryList).Children(func() {
-			placeholder("文章列表")
-		})
-		ui.Column().Style(reader).Children(func() {
-			placeholder("选择一篇文章")
-		})
 	})
 }
 

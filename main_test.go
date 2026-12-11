@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"miniflux/internal/minifluxapi"
+	"miniflux/internal/store"
 )
 
 // noUntracked fails a test whose view read a signal once, outside any
@@ -18,14 +21,52 @@ func noUntracked(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-// testApp is an app whose network and storage the test decides: connect
-// runs inline, checks what the test says, and saves nothing.
+// testApp is an app whose network, storage and login the test decides.
 func testApp(checkErr error) *app {
 	a := newApp()
 	a.run = func(fn func()) { fn() }
 	a.check = func(context.Context, string, string) error { return checkErr }
 	a.persist = func(string, string) error { return nil }
 	a.tokenOf = func(string) (string, error) { return "secret", nil }
+	a.afterLogin = func(string, string) { a.configured.Set(true) }
+	return a
+}
+
+// seededApp is an app whose local copy already holds two categories, two
+// feeds and two entries.
+func seededApp(t *testing.T) *app {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.ReplaceCategories(ctx, []store.Category{
+		{ID: 1, Title: "技术", Unread: 1},
+		{ID: 2, Title: "随笔", Unread: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceFeeds(ctx, []store.Feed{
+		{ID: 10, CategoryID: 1, Title: "Go Blog", Unread: 1},
+		{ID: 20, CategoryID: 2, Title: "Miniflux", Unread: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.UpsertEntries(ctx, []store.Entry{
+		{ID: 1, FeedID: 10, Status: "unread", Title: "Generics 来了", URL: "https://go.dev/1",
+			PublishedAt: now.Add(-2 * time.Hour), ContentHTML: "<p>hello <b>world</b></p>"},
+		{ID: 2, FeedID: 20, Status: "unread", Title: "Miniflux 2.3", URL: "https://miniflux.app/2",
+			PublishedAt: now.Add(-30 * time.Minute), ContentHTML: "<p>release</p>"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := testApp(nil)
+	a.db = db
+	a.reload()
+	a.configured.Set(true)
 	return a
 }
 
@@ -63,8 +104,8 @@ func TestConnect(t *testing.T) {
 	if !a.configured.Peek() {
 		t.Fatalf("not configured after connecting, texts %q", tt.Texts())
 	}
-	if !tt.HasText("分类与订阅源") {
-		t.Errorf("no shell in texts %q", tt.Texts())
+	if !tt.HasText("全部") {
+		t.Errorf("no sidebar in texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
@@ -113,6 +154,84 @@ func TestConnectWithoutToken(t *testing.T) {
 	}
 }
 
+// The shell without data shows its empty states.
+func TestShellEmpty(t *testing.T) {
+	a := testApp(nil)
+	a.configured.Set(true)
+	tt := ui.NewTester(a.view, 1200, 800)
+
+	for _, want := range []string{"全部", "未读", "收藏", "这里还没有文章", "选择一篇文章"} {
+		if !tt.HasText(want) {
+			t.Errorf("no %q in texts %q", want, tt.Texts())
+		}
+	}
+	noUntracked(t, tt)
+}
+
+// The shell shows the categories, the feeds and the newest entries, and
+// clicking a row selects it.
+func TestShellWithData(t *testing.T) {
+	a := seededApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+
+	for _, want := range []string{"技术", "随笔", "Go Blog", "Miniflux", "Generics 来了", "Miniflux 2.3"} {
+		if !tt.HasText(want) {
+			t.Errorf("no %q in texts %q", want, tt.Texts())
+		}
+	}
+	// The newest entry is selected as the list shows.
+	if got := a.selected.Peek(); got != 2 {
+		t.Errorf("selected = %d, want 2 (the newest)", got)
+	}
+	if got := a.current.Peek().Title; got != "Miniflux 2.3" {
+		t.Errorf("reader shows %q", got)
+	}
+	// The summary drops the HTML tags.
+	if !tt.HasText("hello world") {
+		t.Errorf("no plain summary in texts %q", tt.Texts())
+	}
+
+	if err := tt.Click("Generics 来了"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.selected.Peek(); got != 1 {
+		t.Errorf("selected after the click = %d, want 1", got)
+	}
+	if got := a.current.Peek().Title; got != "Generics 来了" {
+		t.Errorf("reader after the click shows %q", got)
+	}
+	noUntracked(t, tt)
+}
+
+// Switching the view requeries the list.
+func TestViewSwitch(t *testing.T) {
+	a := seededApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+
+	if err := tt.Click("全部"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.scope.Peek() != "all" {
+		t.Fatalf("scope = %q", a.scope.Peek())
+	}
+	if len(a.entries.Peek()) != 2 {
+		t.Errorf("entries in 全部 = %d, want 2", len(a.entries.Peek()))
+	}
+
+	if err := tt.Click("收藏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.entries.Peek()) != 0 {
+		t.Errorf("entries in 收藏 = %d, want 0", len(a.entries.Peek()))
+	}
+	if !tt.HasText("这里还没有文章") {
+		t.Errorf("no empty state in texts %q", tt.Texts())
+	}
+}
+
 // Opening the app with a stored token connects without the form.
 func TestResume(t *testing.T) {
 	a := testApp(nil)
@@ -121,18 +240,4 @@ func TestResume(t *testing.T) {
 	if !a.configured.Peek() {
 		t.Error("resume did not connect")
 	}
-}
-
-// Once configured, the same view shows the three panes of the shell.
-func TestShell(t *testing.T) {
-	a := testApp(nil)
-	a.configured.Set(true)
-	tt := ui.NewTester(a.view, 1200, 800)
-
-	for _, want := range []string{"分类与订阅源", "文章列表", "选择一篇文章"} {
-		if !tt.HasText(want) {
-			t.Errorf("no %q in texts %q", want, tt.Texts())
-		}
-	}
-	noUntracked(t, tt)
 }
