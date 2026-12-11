@@ -1,208 +1,350 @@
-# Miniflux 桌面客户端 · 实现计划
+# Miniflux 桌面客户端 · 分步实施计划
 
-- 状态：待评审（未开工）
+- 状态：已定方向，待逐阶段实施
 - 日期：2026-12-11
 - 技术栈：MyGo 1.0.0-beta.11（原生 UI，Go 1.27.5）+ 官方 `miniflux.app/v2/client` + `plugins/sqlite`
-- 目标程序：单窗口三栏的 Miniflux 阅读器，键盘优先、可离线、后台轮询更新
+- 形态：单窗口三栏阅读器（分类/订阅源 → 文章列表 → 阅读面），键盘优先、可离线、后台轮询
 
-## 一、结论与关键决定
+## 0. 已定决策
 
-用当前这套 MyGo 原生 UI 做 Miniflux 客户端是合适的：数据层有官方 Go 客户端 `miniflux.app/v2/client`，UI 层 `ui.List` / `ui/markdown` / `ui.Sidebar` / `ui.Split` 正好对上「三栏阅读器」，令牌可以放系统凭据库 `mygo.Secrets`，离线缓存有 `plugins/sqlite`，未读数能挂到任务栏徽标，新文章能发系统通知。
-
-**推荐形态**：单窗口三栏（分类/订阅源 → 文章列表 → 阅读面），键盘优先，SQLite 本地缓存 + 后台轮询，单账号，先做 Windows/macOS，文章正文用原生 Markdown 渲染而不是 WebView。
-
-两个关键决定：
-
-1. **正文不做 WebView**，用「HTML → Markdown → `markdown.View`」。性能、主题、选中复制、离线都更好；保真度靠转换器兜底，「在原网页打开」作为兜底出口，WebView 留作后续可选的阅读模式。
-2. **不做实时推送**。Miniflux 没有推送通道，用轮询（默认 5 分钟）+ 未读计数接口，够用且省电。
-
-## 二、现状与可复用资产
-
-本仓库当前只有 `init` 提交的 MyGo 模板（`main.go`、`main_test.go`、`mygo.json`、`resources/`、`.agents/skills/mygo-skills`）。此前生成的组件示例页已从工作区移除，本计划不再依赖它；需要时可按记录重新生成，作为开发版里的参考窗口。
-
-| 文件 | 现状 | 在客户端里的角色 |
+| 决策 | 结论 | 影响 |
 |---|---|---|
-| `main.go` | 模板的计数器窗口 | 重写为客户端入口：窗口、菜单、深链 |
-| `ui.go` | 不存在 | 新增：设计令牌与共用样式 |
-| `mygo.json` | `my-app-go` / `com.example.myappgo` | 改成客户端身份、窗口尺寸、`out: build` |
-| `AGENTS.md` | 项目约定 | 补充客户端架构、数据流、测试方式 |
+| 代码位置 | **在本仓库改造**，模板即产品 | P0 阶段直接改 `mygo.json` / `main.go`，不新建仓库；组件示例不再维护 |
+| 正文渲染 | **原生 Markdown**（HTML → Markdown → `markdown.View`），不做 WebView | P6 阶段实现转换器与图片加载；保真度靠「在原网页打开」兜底 |
+| 平台 | **仅 Windows**（Windows 10/11 x64） | 验收、通知、徽标、安装包只按 Windows 做；macOS/Linux 保留 API 但不验收、不签名、不出包 |
 
-**已核对的 MyGo 能力**（v1.0.0-beta.11）：
+其余原则：
 
-- UI：`ui.List`（虚拟化行）、`ui.Table`、`ui.Sidebar` + `SidebarSection` + `Badge`、`ui.Split`、`ui.Toolbar`、`ui.SearchField`、`ui.Shortcut`、`ui/command`（命令面板）、`ui/markdown`（`LoadImage` / `SetImage` 图片钩子、`OnLink`）、`ui/netimage`、`ui.NewTester`；
-- 系统：`mygo.Secrets`（Keychain / Credential Manager / Secret Service，`Get/Set/Delete`，`ErrSecretNotFound`，`errors.ErrUnsupported` 表示无凭据库）、`mygo.Notification`（`ID` / `Level` / `Group` / `OnClick`）、`App.SetBadgeCount`、`App.Path`（`PathUserData` / `PathCache` / `PathLogs`）、`App.SetMenu`、`App.OnOpenURL`（深链）、`App.SetOpenAtLogin`、`Power.IsOnBattery`；
-- 其他：`i18n` 消息目录、`plugins/sqlite`（`sqlite.Open(ctx, "app.db", sqlite.OpenOptions{})`，默认落在 `PathUserData`）、`netproxy`（系统代理）。
+- 单账号（一个 Miniflux 服务器 + 一个 API Token），多账号留作后续。
+- 不做实时推送，轮询（默认 5 分钟）+ 未读计数。
+- 界面中文优先，文案走 i18n 消息目录，英文作为第二语言。
 
-**已核对的 Miniflux 侧**：
+## 1. 阶段总览
 
-- 认证用 `X-Auth-Token`（或用户名密码），API Key 在 Miniflux 的 Settings → API Keys 生成；
-- 官方客户端 v2.3.6 提供 `Me`、`CategoriesWithCounters`、`Feeds`、`Entries(filter)`、`Entry`、`UpdateEntries(ids, status)`、`UpdateEntriesStarred`、`ToggleStarred`、`SaveEntry`、`MarkFeedAsRead`、`MarkCategoryAsRead`、`FetchCounters`、`FeedIcon` / `Icon`、`FetchEntryOriginalContent`、`RefreshAllFeeds` / `RefreshFeed`、`CreateFeed`、`Discover`、`Export` / `Import`、`Version`；
-- `NewClientWithOptions(WithAPIKey, WithHTTPClient)` 可注入自带代理和 UA 的 `*http.Client`。
+| 里程碑 | 阶段 | 内容 | 出口标准 | 估算 |
+|---|---|---|---|---|
+| **M0 骨架** | P0 | 仓库整形、窗口骨架 | 能启动空窗口，构建通过 | 0.5 天 |
+| | P1 | 依赖引入与配置层 | 配置能存能读，token 进凭据库 | 0.5 天 |
+| | P2 | 登录与 API 封装 | 输入地址+token 能验证并进主界面 | 1 天 |
+| **M1 能看文章** | P3 | 本地存储（SQLite） | 建库、迁移、读写、写队列可用 | 1.5 天 |
+| | P4 | 首屏同步 | 登录后落库分类/源/首屏文章 | 1 天 |
+| | P5 | 三栏骨架与文章列表 | 侧栏切分类、列表可选行 | 1.5 天 |
+| | P6 | 阅读面（HTML→Markdown） | 点开文章能读，含图片 | 2 天 |
+| **M2 能操作** | P7 | 已读/收藏/批量与写队列回写 | 操作即时生效并回写服务端 | 1 天 |
+| | P8 | 轮询、徽标、通知 | 后台更新，未读徽标与通知正确 | 1 天 |
+| **M3 产品化** | P9 | 搜索、订阅管理、OPML | 能搜、能加源、能导入导出 | 1.5 天 |
+| | P10 | 键盘、命令面板、菜单 | 全键盘可完成日常操作 | 1 天 |
+| | P11 | 设置窗口、i18n、主题 | 设置项持久化，中英文完整 | 1.5 天 |
+| **M4 可发布** | P12 | 打包、更新、文档 | 出安装包，可自更新，文档齐 | 2 天 |
 
-## 三、目标结构
+合计约 15 个工作日；M1 是第一个可演示节点（约 5 天）。
 
-```
-main.go                窗口、菜单、深链、WhenReady
-gallery.go             （可选）开发版组件示例窗口
-ui.go                  设计令牌与共用样式
-views/onboarding.go    登录：服务器地址 + API Token（或用户名密码换 token）
-views/shell.go         三栏骨架：侧栏 / 列表 / 阅读面
-views/sidebar.go       智能列表 + 分类 + 订阅源（含未读徽标）
-views/entries.go       文章列表（ui.List）
-views/reader.go        正文（markdown.View）+ 头部动作栏
-views/settings.go      设置窗口
-internal/minifluxapi/  官方客户端封装：UA、超时、代理、错误归一化
-internal/store/        SQLite：schema、迁移、查询、写队列
-internal/sync/         首屏同步、轮询、动作回写
-internal/htmlmd/       HTML → Markdown + 图片重写
-internal/settings/     配置 JSON + token 存取（Secrets）
-```
+## 2. 阶段执行约定
 
-## 四、实施步骤
+每个阶段是一个独立工作单元，按下面规则推进：
 
-### 0. 骨架与身份（约半天）
+1. **一次只做一个阶段**。前一阶段验收通过再开下一个；不跨阶段预写代码。
+2. **每个阶段一个提交**，提交信息用 `feat|fix|docs|chore: 摘要`，阶段号写进正文。
+3. **每阶段结束必须全绿**：
+   ```powershell
+   $env:GOCACHE = Join-Path $env:TEMP 'gocache'
+   go build ./...
+   go vet ./... ; go tool mygo vet .
+   go test ./... -count=1
+   ```
+4. **先写测试再写实现**的部分：`internal/store`、`internal/htmlmd`、`internal/sync` 的错误路径。
+5. **每阶段更新 `AGENTS.md`** 中受影响的命令与结构说明。
+6. **不做的先记下来**：发现越界需求写进本文件第 6 节，不当场实现。
 
-- `mygo.json`：`name: "Miniflux"`、`identifier: "com.example.miniflux"`、`version: "0.1.0"`、`out: "build"`。
-- `main.go` 重写为客户端入口：窗口 1200×800、`MinWidth 900`、`StateKey: "main"`；`App.SetMenu` 装 File / View / Feed / Entry 四组菜单；`App.OnOpenURL` 处理 `miniflux://entry/<id>`、`miniflux://add?url=`。
-- `main_test.go` 改为「客户端窗口能打开」的冒烟测试。
-- 测试：`go test ./...`、`go tool mygo vet .`。
+## 3. 分阶段计划
 
-### 1. 设置与登录（约 1 天）
+### P0 · 仓库整形与窗口骨架（M0）
 
-- `internal/settings`：
-  - `Config{ServerURL, TokenKey, RefreshInterval, FirstPage, ShowRead, Layout, FontScale, Locale}` 写 `PathUserData/config.json`（0600）；
-  - token 存 `mygo.Secrets`，key 用 `token:<sha256(去尾斜杠的 serverURL)>`，便于以后支持多服务器；
-  - `Secrets.Get` 返回 `ErrSecretNotFound` 进登录页；`errors.ErrUnsupported`（Linux 无凭据库）降级为配置文件加密串并在界面提示风险。
-- `views/onboarding.go`：服务器地址、API Token 两个字段 +「连接」；`client.Me()` 验证，401 提示 token 错误、网络错误提示地址/代理；另提供「用户名密码登录」展开项，成功后换成 token 保存。
-- 测试：settings 读写、token 存取（假 Secrets）、onboarding 在 `ui.NewTester` 下点「连接」进入主界面。
+- **目标**：把模板变成客户端外壳，能启动、有菜单、有未配置时的引导页。
+- **前置**：无。
+- **改动文件**：
+  - `mygo.json`：`name: "Miniflux"`、`identifier: "com.example.miniflux"`、`version: "0.1.0"`、`out: "build"`、Windows 图标与版本信息。
+  - `main.go`：重写为 `app` 结构（配置、客户端、状态信号）+ `WindowOptions{1200×800, MinWidth 900, MinHeight 600, StateKey: "main"}`。
+  - `ui.go`（新增）：设计令牌——侧栏宽 220、列表宽 360、行高 78、字号与颜色、卡片样式。
+  - `main_test.go`：改为「窗口能打开、引导页可见」的冒烟测试。
+  - `AGENTS.md`：更新命令与结构段落。
+- **实现要点**：
+  - 应用菜单用 `mygo.NewMenu` 建骨架：File（设置、退出）、View（全部/未读/收藏、刷新）、Help（关于），未实现的项先 `Disabled` 占位。
+  - 未配置时整窗显示引导页占位（真实表单在 P2），确认窗口与主题正常。
+  - 不引入任何网络或数据库代码。
+- **验收**：
+  - [ ] `go tool mygo build -skip-installer` 出包，双击启动，标题为 `Miniflux`。
+  - [ ] 关闭再开，窗口位置与大小保持（`StateKey` 生效）。
+  - [ ] 菜单可见，快捷键显示正常。
+  - [ ] `go test ./...`、`go tool mygo vet .` 全绿。
+- **产出提交**：`feat: 客户端窗口骨架与菜单`
 
-### 2. 客户端封装（约半天）
+### P1 · 依赖引入与配置层（M0）
 
-- `internal/minifluxapi/client.go`：`New(serverURL, token)` → `miniflux.NewClientWithOptions(serverURL, WithAPIKey(token), WithHTTPClient(hc))`；`hc` 走 `netproxy` 系统代理、20s 超时、`User-Agent: MinifluxDesktop/<version>`。
-- 错误归一化：`ErrUnauthorized` / `ErrUnreachable` / `ErrServer`，UI 只处理这三类；401 全局提示重新登录。
-- 实现前先用 `go doc miniflux.app/v2/client Filter` 核对 `Filter` 字段与状态/排序常量，避免手写字符串。
-- 测试：`httptest` 假服务器验证 401 / 500 / 超时到三类错误的映射。
+- **目标**：能安全保存服务器地址与 token，为登录做准备。
+- **前置**：P0。
+- **改动文件**：
+  - `go.mod` / `go.sum`：引入 `miniflux.app/v2/client`（需要一次放开权限执行 `go get`，因为它要写工作区外的模块缓存）。
+  - `internal/settings/settings.go`（新增）：`Config` 结构 + JSON 读写 + token 存取。
+  - `internal/settings/settings_test.go`（新增）。
+- **接口约定**：
+  ```go
+  type Config struct {
+      ServerURL      string  `json:"serverURL"`
+      RefreshMinutes int     `json:"refreshMinutes"` // 默认 5，范围 1–60
+      PageSize       int     `json:"pageSize"`       // 默认 100
+      ShowRead       bool    `json:"showRead"`
+      FontScale      float64 `json:"fontScale"`      // 默认 1
+      Notify         bool    `json:"notify"`
+  }
+  ```
+  - 配置文件：`mygo.App.Path(mygo.PathUserData)` 下的 `config.json`，权限 `0600`。
+  - token：`mygo.Secrets`，key 为 `token:<sha256(规范化后的 serverURL)>`；提供 `Token/SetToken/ClearToken`。
+  - URL 规范化：去尾部 `/`、缺 scheme 时补 `https://`、拒绝非 http(s)。
+  - `mygo.ErrSecretNotFound` → 视为未登录；`errors.ErrUnsupported` → 降级为配置文件内保存并在界面提示风险。
+- **验收**：
+  - [ ] 配置写入后重启可读回；缺省字段回落到默认值。
+  - [ ] token 走凭据库，配置文件中没有明文 token。
+  - [ ] 非法 URL（`file://`、`javascript:`、空）被拒绝并给出原因。
+  - [ ] 单测覆盖：读写、默认值、URL 规范化、token 降级路径。
+- **产出提交**：`feat: 配置与凭据存储`
 
-### 3. SQLite 与写队列（约 1.5 天）
+### P2 · 登录与 API 封装（M0）
 
-- 先做一次打包 spike：Windows 产物里跑通 `sqlite.Open`（确认是否需要随包附带 sqlite 库）；不通则退到纯 Go 的 `modernc.org/sqlite`。
-- `internal/store` schema：
+- **目标**：输入服务器地址 + API Token，验证通过后进入主界面。
+- **前置**：P1。
+- **改动文件**：
+  - `internal/minifluxapi/client.go`（新增）：薄封装 + 错误归一化。
+  - `internal/minifluxapi/client_test.go`（新增）：`httptest` 假服务器。
+  - `view_onboarding.go`（新增）：登录界面。
+  - `main.go`：按「有 token / 无 token」切换引导页与主界面。
+- **实现要点**：
+  - `New(serverURL, token)` → `miniflux.NewClientWithOptions(..., WithAPIKey(token), WithHTTPClient(hc))`；`hc` 走 `netproxy` 系统代理、20s 超时、`User-Agent: MinifluxDesktop/<version>`。
+  - 错误三类：`ErrUnauthorized`（401/403，提示 token）、`ErrUnreachable`（DNS/连接/超时，提示地址与代理）、`ErrServer`（其他，显示状态码与响应摘要）。
+  - 登录流程：点「连接」→ 后台 `Me()` → 成功则 `SetToken` + 写配置 + 切主界面；失败把原因显示在表单下方，按钮恢复可点。
+  - 用户名密码登录作为次要入口：`/v1/auth/login` 换 token 后保存（不影响 token 方式）。
+  - 界面给出「API Key 在 Miniflux 的 Settings → API Keys 创建」的说明与文档链接。
+- **验收**：
+  - [ ] 错 token 显示「API Token 无效」，不写入配置。
+  - [ ] 地址不可达显示网络错误，并保留已输入内容。
+  - [ ] 正确凭据 3 秒内进入主界面，重启后直接进主界面。
+  - [ ] 假服务器单测覆盖 200 / 401 / 500 / 超时四类。
+- **产出提交**：`feat: 登录与 Miniflux API 封装`
 
-```sql
-categories(id, title, unread)
-feeds(id, category_id, title, site_url, feed_url, icon_id, unread, updated_at)
-entries(id, feed_id, status, starred, title, url, author, published_at, changed_at,
-        content_html, content_md, read_at, cached_at)
-icons(id, mime, data)
-outbox(id, kind, payload, attempts, next_at, created_at)
-kv(k, v)
-```
+### P3 · 本地存储（SQLite）（M1）
 
-- 索引：`entries(status, published_at DESC)`、`entries(feed_id, published_at DESC)`、`entries(starred, published_at DESC)`。
-- 写队列 `outbox`：`mark_read` / `mark_unread` / `star` / `unstar` / `mark_all_feed` / `mark_all_category`；后台 goroutine 串行 flush，失败指数退避（1s→…→5min），401 暂停并通知 UI；同一目标重复入队要合并。
-- 迁移：`schema_version` 存 `kv`，启动时按版本执行。
-- 测试：临时目录下建库、CRUD、迁移幂等、队列重试与去重。
+- **目标**：离线可读的基础，先把「能存能取」做对。
+- **前置**：P2。
+- **改动文件**：
+  - `internal/store/store.go`、`schema.go`、`migrate.go`、`entries.go`、`feeds.go`、`outbox.go`（新增）。
+  - `internal/store/*_test.go`（新增）。
+- **先做的 spike（半天，决定是否继续）**：在 `mygo build` 的产物里用 `sqlite.Open(ctx, "cache.db", sqlite.OpenOptions{})` 打开并建表；不通则改用 `modernc.org/sqlite`，并把结论记进本文件。
+- **schema**：
+  ```sql
+  categories(id INTEGER PRIMARY KEY, title TEXT, unread INTEGER);
+  feeds(id INTEGER PRIMARY KEY, category_id INTEGER, title TEXT, site_url TEXT,
+        feed_url TEXT, icon_id INTEGER, unread INTEGER, updated_at TEXT);
+  entries(id INTEGER PRIMARY KEY, feed_id INTEGER, status TEXT, starred INTEGER,
+          title TEXT, url TEXT, author TEXT, published_at TEXT, changed_at TEXT,
+          content_html TEXT, content_md TEXT, read_at TEXT, cached_at TEXT);
+  icons(id INTEGER PRIMARY KEY, mime TEXT, data BLOB);
+  outbox(id INTEGER PRIMARY KEY, kind TEXT, payload TEXT, attempts INTEGER,
+         next_at TEXT, created_at TEXT);
+  kv(k TEXT PRIMARY KEY, v TEXT);
+  ```
+  - 索引：`(status, published_at DESC)`、`(feed_id, published_at DESC)`、`(starred, published_at DESC)`。
+  - 迁移：`kv['schema_version']`，启动时按版本顺序执行。
+- **写队列约定**：`mark_read` / `mark_unread` / `star` / `unstar` / `mark_all_feed` / `mark_all_category`；同一目标重复入队合并；`attempts` 指数退避（1s→2s→…→5min）；401 时暂停整个队列。
+- **验收**：
+  - [ ] 建库、迁移幂等（连续两次启动不重复建表）。
+  - [ ] 分页查询：按状态/源/收藏取前 N 条，顺序正确。
+  - [ ] 队列：重复点击只留一条；失败按退避重试；`Pause/Resume` 生效。
+  - [ ] 单测用临时目录，不污染用户数据目录。
+- **产出提交**：`feat: SQLite 存储与写队列`
 
-### 4. 首屏数据与三栏骨架（约 2 天）
+### P4 · 首屏同步（M1）
 
-- `internal/sync.Bootstrap(ctx)`：`Me` → `CategoriesWithCounters` → `Feeds` → 每个 feed 的 `FeedIcon`（限流、失败忽略）→ `Entries(Filter{Status: unread, Order: published_at, Direction: desc, Limit: 100})`，事务写库；最后 `FetchCounters` 校准未读数。
-- `views/shell.go`：`ui.Row` 三栏 + `ui.Split`（列表/阅读面可拖）；侧栏 220、列表 360，宽度存设置。
-- `views/sidebar.go`：`ui.Sidebar(selection)`：
-  - 智能列表：全部 / 未读 / 收藏（`ui.Badge` 显示未读总数）；
-  - 每个分类一个 `SidebarSection`（可折叠），分类下每个 feed 一行，带图标与未读数徽标；
-  - 右键菜单：刷新、全部标为已读、编辑、删除（`AlertDialog` 确认）。
-- `views/entries.go`：`ui.List(memo, key, row).Select(sel).RowLabel(...).OnActivate(open)`；固定行高 `RowHeight(78)`；行内：未读圆点、标题（最多两行）、feed 名 + 相对时间、两行摘要。
-- 空态与加载态用 `ui.Show` + `Spinner`。
-- 测试：`ui.NewTester` 用假 store 灌 200 条，切分类、点行，断言标题文本；`go tool mygo vet .` 零告警。
+- **目标**：登录后 3 秒内把侧栏与首屏列表灌满。
+- **前置**：P3。
+- **改动文件**：
+  - `internal/sync/bootstrap.go`、`sync_test.go`（新增）。
+  - `internal/minifluxapi`：补 `Categories / Feeds / Entries / FetchCounters / FeedIcon` 的包装与类型别名。
+- **实现要点**：
+  - 顺序：`Me` → `CategoriesWithCounters` → `Feeds` → 图标（并发 4，失败跳过）→ `Entries(Filter{Status: unread, Order: published_at, Direction: desc, Limit: 100})` → `FetchCounters` 校准未读。
+  - 写库在一个事务里；同步进度写进信号供界面显示。
+  - 失败分层：鉴权失败中断并回登录页；网络失败保留上次数据，界面提示「显示的是缓存」。
+  - **注意**：`Filter` 的字段名与状态/排序常量以 `go doc miniflux.app/v2/client Filter` 为准，不手写字符串。
+- **验收**：
+  - [ ] 假服务器返回 3 分类 / 10 源 / 100 文章，落库数量与计数一致。
+  - [ ] 第二次启动优先读库：界面先出缓存再刷新。
+  - [ ] 网络中断时保留缓存数据且不崩溃。
+- **产出提交**：`feat: 首屏同步`
 
-### 5. 阅读面（约 2 天）
+### P5 · 三栏骨架与文章列表（M1）
 
-- `internal/htmlmd`：`golang.org/x/net/html` 遍历 → Markdown：
-  - 保留 `h1-h6` / `p` / `ul` / `ol` / `li` / `blockquote` / `pre` / `code` / `a` / `img` / `figure` / `figcaption` / `table`（转 GFM），`br` 转换行，`hr` 转分隔线；
-  - 丢弃 `script` / `style` / `iframe` / `form` / `object`；`<video>` / `<audio>` 降级为链接；
-  - 相对 URL 按文章 URL 解析为绝对地址；正文超过 1 MB 截断并提示；
-  - 结果写回 `content_md` 供离线阅读。
-- `views/reader.go`：
-  - 头部：标题、feed + 作者 + 发布时间（按 `App.Locale` 格式化）、动作按钮（收藏、已读/未读、在原网页打开、抓取全文、复制链接、分享）；
-  - 正文：`markdown.View(func() string { return md }, opts)`；`opts.LoadImage` 用带缓存的加载器（`PathCache/images/<sha256>`，限 8 MB / 4000px，命中直接 `ui.NewBitmap`，未命中后台下载后 `SetImage`）；
-  - `opts.OnLink` → `ui.Current().OpenURL`，站内锚点保留默认行为；
-  - 字号缩放（Cmd +/-）与阅读位置存设置。
-- 测试：`htmlmd` 表驱动用例（表格、嵌套列表、script 剥离、相对图片、超长截断）；reader 在 Tester 下断言标题与关键段落。
+- **目标**：可浏览：切分类、看列表、选中文章。
+- **前置**：P4。
+- **改动文件**：
+  - `view_shell.go`、`view_sidebar.go`、`view_entries.go`（新增）；`ui.go` 补列表行样式。
+- **实现要点**：
+  - 布局：`ui.Row` → 侧栏（220，`ui.Sidebar`）→ 列表（360，`ui.List`）→ 阅读面（剩余，`ui.Split` 可拖）。
+  - 侧栏：智能列表「全部 / 未读 / 收藏」+ 每个分类一个 `ui.SidebarSection`，feed 行带图标与未读数 `ui.Badge`。
+  - 列表：`ui.List(memo, key, row).Select(sel).RowHeight(78)`；行 = 未读圆点 + 标题（≤2 行）+ 源名与相对时间 + 两行摘要；选中行驱动阅读面。
+  - 状态：`ui.NewSignal` 存当前视图、选中 feed、选中文章；查询结果用 `ui.NewMemoFunc`，只在依赖变化时重查。
+  - 空态/加载态：`ui.Show` + `Spinner`；列表为空时显示「没有未读文章」。
+- **验收**：
+  - [ ] 1000 条假数据下滚动顺滑，行不重建（用 `tester.Stats` 观察）。
+  - [ ] 切分类 < 100ms 出结果；选中文章后阅读面显示标题占位。
+  - [ ] `tt.Untracked()` 为空，`go tool mygo vet .` 零告警。
+- **产出提交**：`feat: 三栏骨架与文章列表`
 
-### 6. 动作与乐观更新（约 1 天）
+### P6 · 阅读面（M1）
 
-- 单条：`M` 切已读、`S` 切收藏 → 先改 store + 信号，再入队；失败回滚并 `Toast` 报错。
-- 批量：列表多选（`SelectMany`）+「标为已读」；`Shift+A` 当前 feed 全部已读、当前分类全部已读，均先 `AlertDialog` 确认。
-- 抓取全文：`FetchEntryOriginalContent` 成功后替换 `content_html` 并重新转换。
-- 测试：假服务器记录请求体，验证批量接口参数与本地状态；401 时队列暂停。
+- **目标**：能舒服地读完一篇文章（含图片、代码、表格）。
+- **前置**：P5。
+- **改动文件**：
+  - `internal/htmlmd/convert.go`、`convert_test.go`、`testdata/*.html`（新增）。
+  - `internal/images/cache.go`（新增）：图片下载与缓存。
+  - `view_reader.go`（新增）。
+- **实现要点**：
+  - 转换：`golang.org/x/net/html` 遍历 → Markdown；保留 `h1-h6` / `p` / `ul` / `ol` / `li` / `blockquote` / `pre` / `code` / `a` / `img` / `figure` / `table`（转 GFM）；丢弃 `script` / `style` / `iframe` / `form` / `object`；`video` / `audio` 降级为链接；相对 URL 用文章地址解析；正文 >1 MB 截断并提示。
+  - 渲染：`markdown.View(func() string { ... }, &markdown.Options{LoadImage: loader, OnLink: openExternal})`；正文按 `FontScale` 缩放。
+  - 图片：缓存到 `PathCache/images/<sha256(url)>`，带 UA 与 Referer，限 8 MB / 4000px；命中直接 `ui.NewBitmap`，未命中后台加载后 `SetImage`。
+  - 头部：标题、源名、作者、发布时间（按 `App.Locale` 格式化）、动作按钮（收藏、已读、在原网页打开、抓取全文、复制链接）。
+  - 转换结果写回 `entries.content_md`，离线可读。
+- **验收**：
+  - [ ] 用例集 20 篇真实 feed HTML 转换正确（表格、嵌套列表、代码块、相对图片、script 剥离）。
+  - [ ] 图片能加载；断网时显示替代文本不报错。
+  - [ ] 长文滚动、字号缩放正常；链接在系统浏览器打开。
+  - [ ] 离线状态打开读过的文章正常。
+- **产出提交**：`feat: 阅读面与 HTML 转 Markdown`
 
-### 7. 轮询、徽标、通知（约 1 天）
+### P7 · 动作与写队列回写（M2）
 
-- `internal/sync.Poller`：`time.Ticker`（默认 5 分钟，可配 1–60）；暂停条件「窗口不可见且省电模式」；每轮并行 `FetchCounters` 与 `Entries(Filter{AfterEntryID: maxID})`，只取新条目。
-- 新条目 > 0 且 `!App.IsActive()`：发一条聚合通知（`ID: "new-entries"`、`Group: "miniflux"`、默认 `NotificationPassive`），`OnClick` 聚焦窗口并打开第一篇未读。
-- 未读总数变化时 `App.SetBadgeCount(total)`。
-- 测试：poller 用可注入 ticker + 假服务器，验证「有新条目 → 一次通知、徽标更新」。
+- **目标**：标记已读/收藏立即生效，并可靠同步到服务端。
+- **前置**：P6。
+- **改动文件**：`internal/sync/actions.go`、`view_entries.go` / `view_reader.go` 增加动作与快捷键。
+- **实现要点**：
+  - 单条：`M` 切已读、`S` 切收藏——先改库与信号，再入队；失败回滚并 `Toast` 报错。
+  - 批量：列表多选（`SelectMany`）+「标为已读」；`Shift+A` 当前 feed 全部已读、`Shift+Shift+A` 当前分类，均先 `AlertDialog` 确认。
+  - flush：单 goroutine 串行，成功后出队；401 暂停并提示重新登录；连续失败 5 次在界面显示「同步失败，点击重试」。
+- **验收**：
+  - [ ] 断网操作后重启，恢复网络自动补发（假服务器验证请求）。
+  - [ ] 批量参数正确（`entry_ids` 数组、`status` 值）。
+  - [ ] 401 时队列暂停，重新登录后继续。
+- **产出提交**：`feat: 已读与收藏的乐观更新`
 
-### 8. 搜索与订阅管理（约 1.5 天）
+### P8 · 轮询、徽标、通知（M2）
 
-- 搜索：工具栏 `ui.SearchField`，300ms 防抖，走 `Entries(Filter{Search: q})`（服务端搜索），Esc 清空。
-- 添加订阅：工具栏「+」→ 粘贴 URL → `Discover` 展示候选 → 选分类 → `CreateFeed` → `RefreshFeed` → 刷新侧栏。
-- OPML：`Export()` 写文件、`Import(reader)` 上传，菜单各一项。
-- 测试：假服务器覆盖 discover / create / OPML。
+- **目标**：后台自动更新，用户被适度提醒。
+- **前置**：P7。
+- **改动文件**：`internal/sync/poller.go`、`main.go` 挂载与钩子。
+- **实现要点**：
+  - Ticker 默认 5 分钟（`RefreshMinutes` 可配）；窗口最小化且 `Power.IsOnBattery()` 时降频到 4 倍间隔。
+  - 每轮：`FetchCounters` + `Entries(Filter{AfterEntryID: maxID})`；只取新条目，写库后更新未读总数。
+  - 徽标：`App.SetBadgeCount(total)`。
+  - 通知：新条目 >0 且 `!App.IsActive()` 时发一条聚合通知（`ID: "new-entries"`、`Group: "miniflux"`、`Level: NotificationPassive`），点击聚焦窗口并打开第一篇未读。
+- **验收**：
+  - [ ] 后台 5 分钟后任务栏徽标变化；窗口最小化时收到一条通知，点击能定位。
+  - [ ] 前台时不打扰（不发通知），徽标仍更新。
+  - [ ] 关闭通知开关后不再弹。
+- **产出提交**：`feat: 后台轮询与系统通知`
 
-### 9. 键盘、命令面板、菜单（约 1 天）
+### P9 · 搜索、订阅管理、OPML（M3）
 
-- 快捷键：`j/k` 或 `↓/↑` 上下篇、`Space` 下一篇并标已读、`Enter` 开原网页、`M` 已读、`S` 收藏、`R` 刷新、`/` 搜索、`Cmd+K` 命令面板、`Cmd+,` 设置、`Esc` 回列表。
-- `ui/command` 命令：刷新全部、标为已读、跳到未读、切换「显示已读」、开关通知、打开设置、添加订阅。
-- 菜单项与快捷键同源，避免两套。
+- **目标**：日常管理功能补齐。
+- **前置**：P8。
+- **改动文件**：`view_toolbar.go`、`view_addfeed.go`、`internal/sync/manage.go`。
+- **实现要点**：
+  - 搜索：`ui.SearchField` + 300ms 防抖 → `Entries(Filter{Search: q})`；Esc 清空回列表；顶部显示结果数。
+  - 加源：粘贴 URL → `Discover` 候选列表 → 选分类 → `CreateFeed` → `RefreshFeed` → 刷新侧栏。
+  - 源/分类右键：刷新、全部已读、编辑（改名/分类）、删除（`AlertDialog`）。
+  - OPML：`Export()` 保存文件、`Import()` 上传；菜单两项。
+- **验收**：
+  - [ ] 搜索中文关键词返回正确条目。
+  - [ ] 添加新源后一次刷新出现在侧栏。
+  - [ ] 导入导出往返一致（导出文件再导入不重复订阅）。
+- **产出提交**：`feat: 搜索与订阅管理`
 
-### 10. 打磨与发布（约 2 天）
+### P10 · 键盘、命令面板、菜单（M3）
 
-- i18n：`zh-Hans` / `en` 两套消息目录，`mygo.json` 声明语言；界面字符串全部走消息目录。
-- 设置窗口：服务器、token 更换、刷新间隔、首屏条数、字号、主题跟随、通知开关、清缓存。
-- 打包：Windows 图标/NSIS、macOS 签名；自动更新用 `mygo keygen` + `updates`；GitHub Actions 参考官方 workflow。
-- 文档：更新 `AGENTS.md`（架构、数据流、测试方式），README 说明支持的 Miniflux 版本与 API Key 获取方式。
+- **目标**：不碰鼠标能完成日常阅读。
+- **前置**：P9。
+- **改动文件**：`shortcuts.go`、`view_palette.go`、`main.go` 菜单补全。
+- **实现要点**：
+  - 快捷键：`j/k`（上下篇）、`Space`（下一篇并已读）、`Enter`（开原网页）、`M`、`S`、`R`、`/`、`Cmd+K` 面板、`Cmd+,` 设置、`Esc` 回列表。
+  - `ui/command` 面板：刷新全部、标为已读、跳到未读、切「显示已读」、开关通知、打开设置、添加订阅。
+  - 菜单与快捷键同源，避免两套定义。
+- **验收**：
+  - [ ] 纯键盘走完「切分类 → 读 5 篇 → 标已读 → 收藏一篇」。
+  - [ ] 命令面板能搜到全部命令并执行。
+  - [ ] Windows 上快捷键用 `Ctrl`（macOS 的 `Cmd` 不验收）。
+- **产出提交**：`feat: 键盘快捷键与命令面板`
 
-## 五、验证方式
+### P11 · 设置窗口、i18n、主题（M3）
 
-```powershell
-$env:GOCACHE = Join-Path $env:TEMP 'gocache'
-go build ./...
-go vet ./... && go tool mygo vet .
-go test ./internal/... -run 'Store|Html|Sync' -count=1
-go test ./... -count=1
-go tool mygo build -skip-installer      # 出 build\windows-amd64\*.exe
-```
+- **目标**：可配置、可本地化、跟随系统主题。
+- **前置**：P10。
+- **改动文件**：`view_settings.go`、`locales/zh-Hans.json`、`locales/en.json`、`mygo.json`（语言声明）。
+- **实现要点**：
+  - 设置项：服务器地址、更换 token、刷新间隔、首屏条数、字号、通知开关、显示已读、清空缓存。
+  - 文案全部走消息目录；日期与数字按 `App.Locale` 格式化。
+  - 主题跟随系统，深色/浅色各检查一遍。
+- **验收**：
+  - [ ] 中英文切换后界面无残留硬编码字符串。
+  - [ ] 设置改动即时生效并持久化。
+  - [ ] 深色模式下阅读面、列表、侧栏对比度正常。
+- **产出提交**：`feat: 设置窗口与界面本地化`
 
-手工验收清单：
+### P12 · 打包、更新、文档（M4）
 
-1. 首次启动进登录页，错误 token 有明确提示；正确 token 后 3 秒内出侧栏与列表。
-2. 断网重启：侧栏、列表、读过的文章仍能打开（离线缓存生效）。
-3. 列表滚动 1000+ 条不掉帧；切分类 < 100ms 出结果。
-4. 含图片、表格、代码块的文章显示正常，缩放窗口不错位。
-5. 标记已读/收藏后重开应用，状态与服务端一致（写队列已 flush）。
-6. 窗口最小化、后台轮询 5 分钟后收到一条聚合通知，点通知打开对应文章；任务栏徽标与未读数一致。
-7. 中文界面、深色模式、125% / 150% 缩放下无截断。
+- **目标**：能发给别人用。
+- **前置**：P11。
+- **改动文件**：`mygo.json`（windows 段、updates）、`README.md`、`AGENTS.md`、`.github/workflows/build.yml`。
+- **实现要点**：
+  - `mygo build` 出 exe + NSIS 安装包；图标、版本信息、`miniflux://` 协议注册。
+  - 自动更新：`mygo keygen` 生成密钥，`MYGO_UPDATER_PRIVATE_KEY` 进 CI 秘密；`updates` 指向发布地址。
+  - 文档：安装、配置 API Key、支持的 Miniflux 版本（2.2+）、已知限制、开发命令。
+- **验收**：
+  - [ ] 干净的 Windows 机器上装包即可用。
+  - [ ] 旧版本能检测到新版本并更新。
+  - [ ] 按 README 能从零跑起开发环境。
+- **产出提交**：`chore: 打包、自动更新与文档`
 
-## 六、风险与待定问题
+## 4. 验收矩阵（里程碑出口时逐条手测）
 
-**风险（按影响排序）**
+| # | 场景 | M1 | M2 | M3 | M4 |
+|---|---|---|---|---|---|
+| 1 | 首次登录（错/对 token） | ✓ | ✓ | ✓ | ✓ |
+| 2 | 断网重启看缓存文章 | ✓ | ✓ | ✓ | ✓ |
+| 3 | 1000 条列表滚动 | ✓ | ✓ | ✓ | ✓ |
+| 4 | 图片/表格/代码块文章 | ✓ | ✓ | ✓ | ✓ |
+| 5 | 已读/收藏重启后与服务端一致 | | ✓ | ✓ | ✓ |
+| 6 | 最小化收到轮询通知 | | ✓ | ✓ | ✓ |
+| 7 | 搜索、加源、OPML | | | ✓ | ✓ |
+| 8 | 纯键盘操作 | | | ✓ | ✓ |
+| 9 | 中英文与深色模式 | | | ✓ | ✓ |
+| 10 | 安装包 + 自更新 | | | | ✓ |
 
-1. **HTML → Markdown 保真度**：newsletter 与复杂布局会退化。缓解：用真实 feed 抽样 50 篇建转换用例集，保留「在原网页打开」，必要时加 WebView 阅读模式。
-2. **图片防盗链**：部分站点校验 Referer / UA。缓解：加载器带文章 Referer 与统一 UA，失败时显示替代文本。
-3. **sqlite 插件打包**：需在打包产物里验证是否缺动态库；不通则换 `modernc.org/sqlite`（无 cgo，体积变大）。
-4. **凭据库缺失**：Linux 精简环境 `Secrets` 可能 `ErrUnsupported`，需要明确的降级路径与提示。
-5. **轮询不是同步**：网页端标记已读最多延迟一个周期；先接受，后续可加「窗口激活时立即刷新」。
-6. **大响应体**：个别 feed 正文可达数 MB，转换与存储必须设上限。
+## 5. 依赖与风险登记
 
-**待定问题**
+| 风险 | 影响阶段 | 缓解 | 触发条件 |
+|---|---|---|---|
+| `plugins/sqlite` 在打包产物里不可用 | P3 | 先做 spike；不通换 `modernc.org/sqlite` | spike 失败 |
+| 官方客户端错误不带状态码 | P2 | 失败时用一次 `GET /v1/me` 探测区分鉴权/网络 | 单测无法区分 401 与网络错误 |
+| HTML 转 Markdown 保真度不足 | P6 | 20 篇真实样本用例集；保留原网页打开 | 样本中 >20% 明显错排 |
+| 图片防盗链 | P6 | 带 Referer 与 UA；失败显示替代文本 | 抽样站点图片 403 |
+| 大响应体拖慢界面 | P4/P6 | 正文 1 MB 截断；转换放 goroutine | 单篇解析 >200ms |
+| 凭据库不可用 | P1 | 降级到配置文件并提示 | `errors.ErrUnsupported` |
+| 轮询被服务端限流 | P8 | 最小间隔 1 分钟；单实例锁避免多开 | 429 响应 |
 
-1. **在哪里做**：在本仓库改造（模板即产品），还是新建仓库、本仓库只当组件参考？
-2. **阅读面技术**：原生 Markdown（推荐）还是 WebView 渲染原文？影响第 5 步实现与测试。
-3. **平台优先级**：先 Windows only，还是同时保证 macOS（dmg 与签名需在 macOS 上构建）。
-4. **多账号**：只支持一个服务器/账号是否够用？影响设置结构与 token key 设计。
-5. **离线范围**：只缓存打开过的文章，还是后台预取全部未读正文？后者体验更好但流量与磁盘更大。
+## 6. 待定问题
 
-## 七、建议的推进顺序
+1. 用于联调的真实 Miniflux 地址与 API Token（P2 之后需要，否则只能用假服务器）。
+2. 通知默认档位：静默（`NotificationPassive`）还是横幅？当前按静默。
+3. 是否需要「导出当前文章为 Markdown」这类小功能，若需要放进 P12 之前。
+4. 多账号、多服务器是否排进 v1.1（影响 P1 的 token key 设计，目前已按可扩展方式留好）。
 
-先做第 0–4 步（骨架、登录、客户端封装、SQLite、三栏只读），跑到「能看文章」再继续；第 5–6 步决定阅读体验成败，第 7 步之后是产品化打磨。单人 + AI 辅助的粗略估计：到「能看文章」约 5 个工作日，到可发布的 v1 约 2–3 周。
+## 7. 变更记录
+
+- 2026-12-11：确立三项决策（本仓库改造、原生 Markdown、仅 Windows），把原计划拆成 P0–P12 分步文档。
