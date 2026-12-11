@@ -1,28 +1,31 @@
 # AGENTS.md
 
-Guidance for AI coding agents in this repository: a MyGo desktop app (Go, native UI, no web frontend) created with `mygo init`. It pins MyGo `1.0.0-beta.11` and Go `1.27.5`; when this file and the pinned toolchain disagree, `go tool mygo ...` wins.
+Guidance for AI coding agents in this repository: **Miniflux**, a native desktop client for [Miniflux](https://miniflux.app) built with MyGo (Go, native UI, no web frontend). It pins MyGo `1.0.0-beta.11` and Go `1.27.5`; when this file and the pinned toolchain disagree, `go tool mygo ...` wins.
+
+The product plan is [docs/miniflux-client-plan.md](docs/miniflux-client-plan.md): stages P0–P12, each one commit, with checklists. Work one stage at a time.
 
 ## Commands
 
-- `go tool mygo skills` lists the MyGo guides matching the pinned version; `go tool mygo skills get maintenance` prints one (`automation`, `maintenance`, `native-modules`). Read the guide the task needs instead of relying on memory.
-- `go test ./...` runs `main_test.go`, which drives the view through `ui.NewTester` (click, type, `Advance` instead of sleeping) and checks `tt.Untracked()` stays empty.
+- `go tool mygo skills` lists the MyGo guides matching the pinned version; `go tool mygo skills get maintenance` prints one (`automation`, `maintenance`, `native-modules`). Read the guide a task needs instead of relying on memory, and read the widget's source in the module for exact API.
+- `go test ./...` runs the view tests in `main_test.go`, which drive the view through `ui.NewTester` and check `tt.Untracked()` stays empty.
 - `go tool mygo vet .` checks the native UI for signal reads outside bindings and elements made outside views. Run it after any UI change.
-- `go tool mygo dev` builds and launches the dev app at `.mygo/dev/windows-amd64/my-app-go Dev.exe` with live reload: Go, `mygo.json`, icon and resource changes rebuild and relaunch. `-web` serves the same native UI as wasm in a browser.
-- `go tool mygo build` writes the production app to `build/` (on Windows an exe plus an NSIS `-setup-` installer; `-skip-installer` omits it).
-- `go tool mygo migrate-ui .` previews a MyGo upgrade; `-write` applies it and leaves `// TODO(mygo 1.0)` comments to work through.
+- `go tool mygo build -skip-installer` writes `build/windows-amd64/Miniflux.exe`; run it to see the app.
+- `go tool mygo dev` is the live-reload loop, but it fails in this checkout: `.mygo/` was created before the sandbox grant and its dev exe cannot be rewritten. Delete `.mygo/` outside the agent session (or after a reboot) to restore it; until then build and run as above.
 
 ## Sandboxed sessions
 
 - Go's build cache lives outside the workspace and is denied under a workspace-write sandbox, so set it first: `$env:GOCACHE = Join-Path $env:TEMP 'gocache'`.
-- `.mygo/` was created before the sandbox grant and is not writable in a confined session, so `mygo dev` fails to write its dev app. Delete `.mygo/` so it is recreated with inherited permissions, or run that one command with full access.
+- A GUI app started by a command is killed with that command. To keep the window open, launch it from a background job that waits on `Get-Process`.
+- Files created before the sandbox grant (some files from `mygo init`, `.gitignore`, `.mygo/`) can be read but not rewritten in place: writing them fails with `ReplaceFileW EIO (Win32 1175)` or `Access is denied`. Delete such a file first, then write it anew.
 
 ## Layout
 
-- `main.go` is the whole app: `app` holds the window's state in signals, `newApp` makes it, `view` builds the interface once as the window opens, `main` configures the window and runs the app.
-- `mygo.json` is the app identity and build config: name `my-app-go`, identifier `com.example.myappgo`, version `0.1.0`, `out` `build`, iOS 17 and Android 26 minimums.
+- `main.go` is the window: `app` holds the state in signals (`configured` switches onboarding and shell), `view` makes the interface once, `onboarding` is the login placeholder, `shell` is the three-pane layout, `menu` builds the application menu, `main` sets it up.
+- `ui.go` holds the sizes and looks the window shares: `sideWidth`, `listWidth`, `listRowH` and the text styles, plus `placeholder` for panes a later stage fills.
+- `mygo.json` is the app identity and build config: name `Miniflux`, identifier `com.example.miniflux`, version `0.1.0`, `out` `build`.
 - `resources/icon.png` is the app icon; files there ship inside the app.
 - `.agents/skills/mygo-skills/` points agents at the CLI's guidance; `go tool mygo install-skills` refreshes it.
-- `.mygo/` and `build/` are generated (see `.gitignore`); never edit or commit them. This directory is not a Git repository, so do not run `git`.
+- `.mygo/` and `build/` are generated (see `.gitignore`); never edit or commit them.
 
 ## MyGo conventions
 
@@ -33,3 +36,9 @@ Guidance for AI coding agents in this repository: a MyGo desktop app (Go, native
 - Style with package `style` imported as `s`: bundles made once at package level with `s.Of(...)` (later attributes win, so a call-site `.Style(...)` overrides), spacing from `s.Padding`/`s.Gap`, colors from `s.Palette`.
 - Keep slow work off the main thread: take `c := ui.Current()` before starting a goroutine and change signals through `c.Post(func() { ... })`, never directly from the goroutine.
 - Interactive states are attributes (`s.Hover`, `s.Pressed`, `s.Focused`, `s.Disabled`) rather than handlers that rewrite styles.
+
+## Git
+
+- One stage, one commit: `feat|fix|docs|chore: 摘要`, with the stage name in the body.
+- Commit only the files of the stage; do not commit `build/`, `.mygo/` or `*.exe`.
+- Tick the stage's checkboxes in `docs/miniflux-client-plan.md` in the same commit.

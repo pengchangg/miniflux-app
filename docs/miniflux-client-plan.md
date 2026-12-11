@@ -67,16 +67,17 @@
   - `main.go`：重写为 `app` 结构（配置、客户端、状态信号）+ `WindowOptions{1200×800, MinWidth 900, MinHeight 600, StateKey: "main"}`。
   - `ui.go`（新增）：设计令牌——侧栏宽 220、列表宽 360、行高 78、字号与颜色、卡片样式。
   - `main_test.go`：改为「窗口能打开、引导页可见」的冒烟测试。
+  - `go.mod`：模块名 `my-app-go` → `miniflux`。
   - `AGENTS.md`：更新命令与结构段落。
 - **实现要点**：
   - 应用菜单用 `mygo.NewMenu` 建骨架：File（设置、退出）、View（全部/未读/收藏、刷新）、Help（关于），未实现的项先 `Disabled` 占位。
   - 未配置时整窗显示引导页占位（真实表单在 P2），确认窗口与主题正常。
   - 不引入任何网络或数据库代码。
 - **验收**：
-  - [ ] `go tool mygo build -skip-installer` 出包，双击启动，标题为 `Miniflux`。
-  - [ ] 关闭再开，窗口位置与大小保持（`StateKey` 生效）。
-  - [ ] 菜单可见，快捷键显示正常。
-  - [ ] `go test ./...`、`go tool mygo vet .` 全绿。
+  - [x] `go tool mygo build -skip-installer` 出包，双击启动，标题为 `Miniflux`。
+  - [x] 关闭再开，窗口位置与大小保持（`StateKey` 写入 `window-state.json`）。
+  - [x] 菜单可见，快捷键显示正常。
+  - [x] `go test ./...`、`go tool mygo vet .` 全绿。
 - **产出提交**：`feat: 客户端窗口骨架与菜单`
 
 ### P1 · 依赖引入与配置层（M0）
@@ -348,3 +349,4 @@
 ## 7. 变更记录
 
 - 2026-12-11：确立三项决策（本仓库改造、原生 Markdown、仅 Windows），把原计划拆成 P0–P12 分步文档。
+- 2026-12-11：P0 完成——应用改名 Miniflux（`com.example.miniflux`）、三栏外壳与菜单骨架、模块名改为 `miniflux`；构建、测试、`mygo vet` 通过，窗口状态持久化已验证。下一步 P1。

@@ -1,4 +1,4 @@
-module my-app-go
+module miniflux
 
 go 1.27.5
 
