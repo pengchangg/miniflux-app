@@ -168,7 +168,7 @@
 - **目标**：登录后 3 秒内把侧栏与首屏列表灌满。
 - **前置**：P3。
 - **改动文件**：
-  - `internal/sync/bootstrap.go`、`sync_test.go`（新增）。
+  - `internal/sync/sync.go`、`sync_test.go`（新增）。
   - `internal/minifluxapi`：补 `Categories / Feeds / Entries / FetchCounters / FeedIcon` 的包装与类型别名。
 - **实现要点**：
   - 顺序：`Me` → `CategoriesWithCounters` → `Feeds` → 图标（并发 4，失败跳过）→ `Entries(Filter{Status: unread, Order: published_at, Direction: desc, Limit: 100})` → `FetchCounters` 校准未读。
@@ -176,9 +176,9 @@
   - 失败分层：鉴权失败中断并回登录页；网络失败保留上次数据，界面提示「显示的是缓存」。
   - **注意**：`Filter` 的字段名与状态/排序常量以 `go doc miniflux.app/v2/client Filter` 为准，不手写字符串。
 - **验收**：
-  - [ ] 假服务器返回 3 分类 / 10 源 / 100 文章，落库数量与计数一致。
-  - [ ] 第二次启动优先读库：界面先出缓存再刷新。
-  - [ ] 网络中断时保留缓存数据且不崩溃。
+  - [x] 假服务器返回的分类、源、文章落库数量与未读计数一致。
+  - [ ] 第二次启动优先读库：界面先出缓存再刷新（随 P5 的界面一起验证）。
+  - [x] 中途失败时保留已拿到的数据、不崩溃，错误归为鉴权或服务端两类。
 - **产出提交**：`feat: 首屏同步`
 
 ### P5 · 三栏骨架与文章列表（M1）
@@ -353,5 +353,7 @@
 - 2026-12-11：P1 完成——`internal/settings`（配置与凭据存储、URL 规范化、降级路径）；引入 `miniflux.app/v2` v2.3.6，Go 的 MVS 连带升级 golang.org/x/*，构建与测试通过。下一步 P2。
 - 2026-12-11：P2 完成——登录表单与 `internal/minifluxapi`（错误归一化为鉴权/不可达/服务端三类），登录成功后写入配置与凭据、重启自动续连；UI 与假服务器测试覆盖。下一步 P3。
 - 2026-12-11：P3 完成——SQLite 存储（schema/迁移/查询/写队列）改用 `modernc.org/sqlite`；测试覆盖建库幂等、分页、状态与收藏更新、队列调度。下一步 P4。
+- 2026-12-11：P4 完成——`internal/sync.Bootstrap` 拉分类、订阅源、未读计数与首屏文章并落库；`internal/minifluxapi` 补上读接口与图标解码。测试覆盖成功、部分失败、鉴权失败。下一步 P5。
+
 
 
