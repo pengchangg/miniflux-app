@@ -1,24 +1,93 @@
 package main
 
 import (
+	"context"
 	"log"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"miniflux/internal/settings"
 )
 
-// app is the state the window shows. The later stages add the settings and
-// the Miniflux client here; the interface follows its signals.
+// app is the state the window shows. The later stages add the store and
+// the sync engine here; the interface follows its signals.
 type app struct {
 	win *mygo.Window
-	// configured is true once a Miniflux server answers with the stored
-	// credentials, and the window shows the shell rather than onboarding.
+	cfg settings.Config
+
+	// server and token are what the form says; configured switches the
+	// window from onboarding to the shell.
+	server     *ui.Signal[string]
+	token      *ui.Signal[string]
 	configured *ui.Signal[bool]
+	connecting *ui.Signal[bool]
+	connectErr *ui.Signal[string]
+
+	// check tells whether the server answers with the token, persist
+	// remembers both, and run starts work that talks to the network:
+	// a goroutine in the app, inline in tests.
+	check   func(ctx context.Context, server, token string) error
+	persist func(server, token string) error
+	// tokenOf returns the stored token of a server.
+	tokenOf func(server string) (string, error)
+	run     func(fn func())
 }
 
 func newApp() *app {
-	return &app{configured: ui.NewSignal(false)}
+	cfg, err := settings.Load()
+	if err != nil {
+		cfg = settings.Default()
+	}
+	a := &app{
+		cfg:        cfg,
+		server:     ui.NewSignal(cfg.ServerURL),
+		token:      ui.NewSignal(""),
+		configured: ui.NewSignal(false),
+		connecting: ui.NewSignal(false),
+		connectErr: ui.NewSignal(""),
+		check:      checkServer,
+		persist:    persistLogin,
+		tokenOf:    settings.Token,
+		run:        func(fn func()) { go fn() },
+	}
+	if err != nil {
+		a.connectErr.Set("读取配置失败：" + err.Error())
+	}
+	return a
+}
+
+// update changes signals from elsewhere, through the window when the app
+// runs.
+func (a *app) update(fn func()) {
+	if a.win != nil {
+		a.win.Update(fn)
+		return
+	}
+	fn()
+}
+
+// resume connects with the stored token as the window opens, so that the
+// app shows the shell rather than the form.
+func (a *app) resume() {
+	server := a.cfg.ServerURL
+	if server == "" {
+		return
+	}
+	token, err := a.tokenOf(server)
+	if err != nil {
+		return
+	}
+	a.run(func() {
+		err := a.check(context.Background(), server, token)
+		a.update(func() {
+			if err != nil {
+				a.connectErr.Set(hint(err))
+				return
+			}
+			a.configured.Set(true)
+		})
+	})
 }
 
 // view makes the window's interface. It runs once, as the window opens.
@@ -27,23 +96,6 @@ func (a *app) view() {
 		a.onboarding()
 	}, func() {
 		a.shell()
-	})
-}
-
-// onboarding asks for a server and an API token. It is a placeholder until
-// the next stage adds the fields that connect.
-func (a *app) onboarding() {
-	c := ui.Current()
-	ui.Column().Style(onboarding).Children(func() {
-		ui.Text("Miniflux").Style(appName)
-		ui.Text("原生桌面的 Miniflux 阅读器").Style(s.Of(s.FontSize(15), muted))
-		ui.Text("下一步会在这里填写服务器地址和 API Token。").Style(onboardingNote, muted)
-		ui.Row().Style(row).Children(func() {
-			ui.PrimaryButton("连接服务器").Disabled(true).Tooltip("下一个阶段实现")
-			ui.Button("了解 Miniflux").OnClick(func() {
-				c.OpenURL("https://miniflux.app")
-			})
-		})
 	})
 }
 
@@ -101,6 +153,7 @@ func main() {
 			// The window shows the interface MyGo draws, not a web page.
 			Content: ui.View(a.view),
 		})
+		a.resume()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

@@ -20,8 +20,10 @@ The product plan is [docs/miniflux-client-plan.md](docs/miniflux-client-plan.md)
 
 ## Layout
 
-- `main.go` is the window: `app` holds the state in signals (`configured` switches onboarding and shell), `view` makes the interface once, `onboarding` is the login placeholder, `shell` is the three-pane layout, `menu` builds the application menu, `main` sets it up.
+- `main.go` is the window: `app` holds the state in signals (`configured` switches onboarding and shell), `view` makes the interface once, `shell` is the three-pane layout, `resume` connects with the stored token at startup, `menu` builds the application menu, `main` sets it up.
 - `ui.go` holds the sizes and looks the window shares: `sideWidth`, `listWidth`, `listRowH` and the text styles, plus `placeholder` for panes a later stage fills.
+- `view_onboarding.go` is the login form: `onboarding` draws the two fields, `connect` checks them off the main thread and saves, `resume` connects with the stored token as the window opens, `hint` maps the API errors to what the form says.
+- `internal/minifluxapi` wraps the official client: `New` builds it with the app's transport, `Me` checks the token, and its errors are `ErrUnauthorized`, `ErrUnreachable` and `ErrServer` (the wrapper probes `/v1/me` once to tell them apart).
 - `internal/settings` keeps `config.json` in `mygo.App.Path(mygo.PathUserData)` and the API token in `mygo.Secrets` (a file beside the config where the system has no credential store): `Load`, `(Config).Save`, `NormalizeServer`, `Token`, `SetToken`, `ClearToken`.
 - `mygo.json` is the app identity and build config: name `Miniflux`, identifier `com.example.miniflux`, version `0.1.0`, `out` `build`.
 - `resources/icon.png` is the app icon; files there ship inside the app.

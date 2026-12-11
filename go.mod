@@ -4,7 +4,10 @@ go 1.27.5
 
 tool github.com/egoist/mygo/cmd/mygo
 
-require github.com/egoist/mygo v1.0.0-beta.11
+require (
+	github.com/egoist/mygo v1.0.0-beta.11
+	miniflux.app/v2 v2.3.6
+)
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
@@ -19,5 +22,4 @@ require (
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	miniflux.app/v2 v2.3.6 // indirect
 )
