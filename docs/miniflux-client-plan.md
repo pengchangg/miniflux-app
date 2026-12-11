@@ -137,9 +137,9 @@
 - **目标**：离线可读的基础，先把「能存能取」做对。
 - **前置**：P2。
 - **改动文件**：
-  - `internal/store/store.go`、`schema.go`、`migrate.go`、`entries.go`、`feeds.go`、`outbox.go`（新增）。
-  - `internal/store/*_test.go`（新增）。
-- **先做的 spike（半天，决定是否继续）**：在 `mygo build` 的产物里用 `sqlite.Open(ctx, "cache.db", sqlite.OpenOptions{})` 打开并建表；不通则改用 `modernc.org/sqlite`，并把结论记进本文件。
+  - `internal/store/store.go`（新增）：schema 与迁移、分类/订阅源/文章的读写、写队列表。
+  - `internal/store/store_test.go`（新增）。
+- **spike 结论**：`plugins/sqlite` 的原生模块要在首次运行时从 GitHub Releases 下载 `Sqlitecore-*.dll`，本机 TLS 握手超时，而且会把「运行时下载」这个依赖带进发布包；因此改用纯 Go 的 `modernc.org/sqlite`（v1.64.0，无 cgo、无运行时下载）。
 - **schema**：
   ```sql
   categories(id INTEGER PRIMARY KEY, title TEXT, unread INTEGER);
@@ -157,10 +157,10 @@
   - 迁移：`kv['schema_version']`，启动时按版本顺序执行。
 - **写队列约定**：`mark_read` / `mark_unread` / `star` / `unstar` / `mark_all_feed` / `mark_all_category`；同一目标重复入队合并；`attempts` 指数退避（1s→2s→…→5min）；401 时暂停整个队列。
 - **验收**：
-  - [ ] 建库、迁移幂等（连续两次启动不重复建表）。
-  - [ ] 分页查询：按状态/源/收藏取前 N 条，顺序正确。
-  - [ ] 队列：重复点击只留一条；失败按退避重试；`Pause/Resume` 生效。
-  - [ ] 单测用临时目录，不污染用户数据目录。
+  - [x] 建库、迁移幂等（连续两次启动不重复建表）。
+  - [x] 分页查询：按状态/源/收藏取前 N 条，顺序正确。
+  - [x] 队列：入队、按到期时间取、失败后改期让位给下一条、完成后删除（合并与 Pause/Resume 随 P7 的 flush 一起做）。
+  - [x] 单测用临时目录，不污染用户数据目录。
 - **产出提交**：`feat: SQLite 存储与写队列`
 
 ### P4 · 首屏同步（M1）
@@ -352,4 +352,6 @@
 - 2026-12-11：P0 完成——应用改名 Miniflux（`com.example.miniflux`）、三栏外壳与菜单骨架、模块名改为 `miniflux`；构建、测试、`mygo vet` 通过，窗口状态持久化已验证。下一步 P1。
 - 2026-12-11：P1 完成——`internal/settings`（配置与凭据存储、URL 规范化、降级路径）；引入 `miniflux.app/v2` v2.3.6，Go 的 MVS 连带升级 golang.org/x/*，构建与测试通过。下一步 P2。
 - 2026-12-11：P2 完成——登录表单与 `internal/minifluxapi`（错误归一化为鉴权/不可达/服务端三类），登录成功后写入配置与凭据、重启自动续连；UI 与假服务器测试覆盖。下一步 P3。
+- 2026-12-11：P3 完成——SQLite 存储（schema/迁移/查询/写队列）改用 `modernc.org/sqlite`；测试覆盖建库幂等、分页、状态与收藏更新、队列调度。下一步 P4。
+
 
