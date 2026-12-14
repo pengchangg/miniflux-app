@@ -13,9 +13,10 @@ import (
 
 // Result counts what a bootstrap wrote.
 type Result struct {
-	Categories int
-	Feeds      int
-	Entries    int
+	Categories  int
+	Feeds       int
+	Entries     int
+	TotalUnread int
 }
 
 // Bootstrap fills the store with the categories, the feeds and the first
@@ -48,6 +49,9 @@ func Bootstrap(ctx context.Context, c *minifluxapi.Client, s *store.Store, pageS
 		return r, fmt.Errorf("counters: %w", err)
 	}
 	unread := counters.UnreadCounters
+	for _, n := range unread {
+		r.TotalUnread += n
+	}
 	list := make([]store.Feed, 0, len(feeds))
 	for _, f := range feeds {
 		feed := store.Feed{

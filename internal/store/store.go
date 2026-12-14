@@ -367,6 +367,38 @@ func (s *Store) UnreadCount(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// MaxEntryID is the newest entry id stored, zero when the copy is empty.
+// The poller asks the server only for entries after it.
+func (s *Store) MaxEntryID(ctx context.Context) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM entries`).Scan(&id)
+	return id, err
+}
+
+// UpdateCounters writes the unread counts the server reports, zeroing the
+// feeds and categories it leaves out.
+func (s *Store) UpdateCounters(ctx context.Context, feedUnread, categoryUnread map[int64]int) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE feeds SET unread = 0`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE categories SET unread = 0`); err != nil {
+			return err
+		}
+		for id, n := range feedUnread {
+			if _, err := tx.ExecContext(ctx, `UPDATE feeds SET unread = ? WHERE id = ?`, n, id); err != nil {
+				return err
+			}
+		}
+		for id, n := range categoryUnread {
+			if _, err := tx.ExecContext(ctx, `UPDATE categories SET unread = ? WHERE id = ?`, n, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Enqueue adds a change to send to the server.
 func (s *Store) Enqueue(ctx context.Context, kind, payload string) error {
 	now := time.Now().UTC().Format(time.RFC3339)

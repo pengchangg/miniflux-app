@@ -52,6 +52,15 @@ type app struct {
 	loading  *ui.Signal[bool]
 	loadErr  *ui.Signal[string]
 
+	// badge sets the taskbar count, notify tells the user about new
+	// entries, active says whether they are already looking at the
+	// window, and quiet whether polling can slow down. Tests replace
+	// them like check below.
+	badge  func(int)
+	notify func(int)
+	active func() bool
+	quiet  func() bool
+
 	// check tells whether the server answers with the token, persist
 	// remembers both, afterLogin opens the copy and syncs it, and run
 	// starts work that talks to the network: a goroutine in the app,
@@ -89,8 +98,16 @@ func newApp() *app {
 		persist: persistLogin,
 		tokenOf: settings.Token,
 		run:     func(fn func()) { go fn() },
+
+		badge:  func(n int) { mygo.App.SetBadgeCount(n) },
+		notify: notifyNewEntries,
+		active: func() bool { return mygo.App.IsActive() },
 	}
 	a.afterLogin = a.open
+	// Minimised and on battery is not the moment to ask the server often.
+	a.quiet = func() bool {
+		return a.win != nil && a.win.IsMinimized() && mygo.Power.IsOnBattery()
+	}
 	if err != nil {
 		a.connectErr.Set("读取配置失败：" + err.Error())
 	}
@@ -153,7 +170,8 @@ func (a *app) open(server, token string) {
 			a.connectErr.Set("")
 			a.loading.Set(false)
 		})
-		if _, err := sync.Bootstrap(ctx, client, db, a.cfg.PageSize); err != nil {
+		res, err := sync.Bootstrap(ctx, client, db, a.cfg.PageSize)
+		if err != nil {
 			a.update(func() {
 				a.loadErr.Set(hint(err))
 				a.loading.Set(false)
@@ -164,7 +182,9 @@ func (a *app) open(server, token string) {
 			a.loadErr.Set("")
 			a.reload()
 		})
+		a.badge(res.TotalUnread)
 		a.startFlusher()
+		a.startPoller()
 	})
 }
 
@@ -333,6 +353,20 @@ func main() {
 			StateKey: "main",
 			// The window shows the interface MyGo draws, not a web page.
 			Content: ui.View(a.view),
+		})
+		// A click on the "new entries" notice brings the window back and
+		// opens the unread view.
+		mygo.App.OnNotificationClick(func(id string) {
+			if id != notifyID || a.win == nil {
+				return
+			}
+			a.win.Restore()
+			a.win.Show()
+			a.win.Focus()
+			a.update(func() {
+				a.scope.Set("unread")
+				a.reloadEntries()
+			})
 		})
 		a.resume()
 	})

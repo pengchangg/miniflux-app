@@ -11,6 +11,7 @@ import (
 
 	"miniflux/internal/minifluxapi"
 	"miniflux/internal/store"
+	"miniflux/internal/sync"
 )
 
 // noUntracked fails a test whose view read a signal once, outside any
@@ -248,5 +249,45 @@ func TestResume(t *testing.T) {
 	a.resume()
 	if !a.configured.Peek() {
 		t.Error("resume did not connect")
+	}
+}
+
+// A poll always moves the badge; the notice only goes to a user away
+// from the window, only about new entries, and only while the
+// configuration allows it.
+func TestHandlePoll(t *testing.T) {
+	a := seededApp(t)
+	var badges, notified []int
+	a.badge = func(n int) { badges = append(badges, n) }
+	a.notify = func(n int) { notified = append(notified, n) }
+	a.active = func() bool { return true }
+
+	a.handlePoll(sync.PollResult{New: 3, TotalUnread: 9})
+	if len(badges) != 1 || badges[0] != 9 {
+		t.Errorf("badges = %v, want [9]", badges)
+	}
+	if len(notified) != 0 {
+		t.Errorf("notified while the window was active: %v", notified)
+	}
+
+	a.active = func() bool { return false }
+	a.handlePoll(sync.PollResult{New: 2, TotalUnread: 11})
+	if len(notified) != 1 || notified[0] != 2 {
+		t.Errorf("notified = %v, want [2]", notified)
+	}
+
+	a.cfg.Notify = false
+	a.handlePoll(sync.PollResult{New: 1, TotalUnread: 12})
+	if len(notified) != 1 {
+		t.Errorf("notified with the switch off: %v", notified)
+	}
+	a.cfg.Notify = true
+
+	a.handlePoll(sync.PollResult{New: 0, TotalUnread: 12})
+	if len(notified) != 1 {
+		t.Errorf("notified about nothing new: %v", notified)
+	}
+	if len(badges) != 4 || badges[3] != 12 {
+		t.Errorf("badges = %v, want the last one 12", badges)
 	}
 }
