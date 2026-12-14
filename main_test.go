@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -290,4 +292,73 @@ func TestHandlePoll(t *testing.T) {
 	if len(badges) != 4 || badges[3] != 12 {
 		t.Errorf("badges = %v, want the last one 12", badges)
 	}
+}
+
+// Searching asks the server, keeps the hits in the copy and shows them;
+// clearing the field returns to the view that was open.
+func TestSearch(t *testing.T) {
+	a := seededApp(t)
+	a.debounce = false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/entries" {
+			w.Write([]byte(`{"total":1,"entries":[
+				{"id":7,"feed_id":10,"status":"read","title":"Generics in practice","url":"https://go.dev/7",
+				 "published_at":"2026-12-09T09:00:00Z","content":"<p>hit</p>"}
+			]}`))
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := minifluxapi.New(srv.URL, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.client = c
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	a.query.Set("generics")
+	tt.Frame()
+	if a.searching.Peek() != "generics" {
+		t.Fatalf("searching = %q", a.searching.Peek())
+	}
+	hits := a.entries.Peek()
+	if len(hits) != 1 || hits[0].ID != 7 {
+		t.Fatalf("hits = %+v", hits)
+	}
+	if a.current.Peek().ID != 7 {
+		t.Errorf("first hit not opened: %+v", a.current.Peek())
+	}
+
+	a.query.Set("")
+	tt.Frame()
+	if a.searching.Peek() != "" {
+		t.Errorf("searching stayed %q", a.searching.Peek())
+	}
+	if len(a.entries.Peek()) != 2 {
+		t.Errorf("after clearing, entries = %d, want the view's two", len(a.entries.Peek()))
+	}
+	noUntracked(t, tt)
+}
+
+// The add dialog opens with a clean slate and closes with the cancel
+// button.
+func TestAddFeedDialog(t *testing.T) {
+	a := seededApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+
+	a.openAddFeed()
+	tt.Frame()
+	if !tt.HasText("添加订阅") {
+		t.Fatalf("dialog missing in %q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.addingFeed.Peek() {
+		t.Error("cancel left the dialog open")
+	}
+	noUntracked(t, tt)
 }

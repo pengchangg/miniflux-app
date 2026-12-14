@@ -59,13 +59,21 @@ func SetStarred(ctx context.Context, s *store.Store, ids []int64, starred bool) 
 	return enqueue(ctx, s, KindStarred, starredPayload{IDs: ids, Starred: starred})
 }
 
-// MarkFeedRead queues marking a whole feed read.
+// MarkFeedRead marks the feed read in the copy at once and queues the
+// same for the server.
 func MarkFeedRead(ctx context.Context, s *store.Store, feedID int64) error {
+	if _, err := s.MarkFeedRead(ctx, feedID); err != nil {
+		return err
+	}
 	return enqueue(ctx, s, KindFeedRead, feedPayload{FeedID: feedID})
 }
 
-// MarkCategoryRead queues marking a whole category read.
+// MarkCategoryRead marks the category read in the copy at once and queues
+// the same for the server.
 func MarkCategoryRead(ctx context.Context, s *store.Store, categoryID int64) error {
+	if _, err := s.MarkCategoryRead(ctx, categoryID); err != nil {
+		return err
+	}
 	return enqueue(ctx, s, KindCatRead, categoryPayload{CategoryID: categoryID})
 }
 

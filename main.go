@@ -52,6 +52,23 @@ type app struct {
 	loading  *ui.Signal[bool]
 	loadErr  *ui.Signal[string]
 
+	// The search: the text in the field, the query the list currently
+	// shows, and the timer waiting for a pause in typing (main thread
+	// only). debounce is off in tests, which then search at once.
+	query        *ui.Signal[string]
+	searching    *ui.Signal[string]
+	searchCancel func()
+	debounce     bool
+
+	// The dialog that adds a subscription.
+	addingFeed *ui.Signal[bool]
+	feedURL    *ui.Signal[string]
+	subs       *ui.Signal[[]subscription]
+	chosenSub  *ui.Signal[string]
+	chosenCat  *ui.Signal[string]
+	addBusy    *ui.Signal[bool]
+	addErr     *ui.Signal[string]
+
 	// badge sets the taskbar count, notify tells the user about new
 	// entries, active says whether they are already looking at the
 	// window, and quiet whether polling can slow down. Tests replace
@@ -93,6 +110,17 @@ func newApp() *app {
 		current:  ui.NewSignal(store.Entry{}),
 		loading:  ui.NewSignal(false),
 		loadErr:  ui.NewSignal(""),
+
+		query:      ui.NewSignal(""),
+		searching:  ui.NewSignal(""),
+		debounce:   true,
+		addingFeed: ui.NewSignal(false),
+		feedURL:    ui.NewSignal(""),
+		subs:       ui.NewSignalFunc[[]subscription](nil, nil),
+		chosenSub:  ui.NewSignal(""),
+		chosenCat:  ui.NewSignal(""),
+		addBusy:    ui.NewSignal(false),
+		addErr:     ui.NewSignal(""),
 
 		check:   checkServer,
 		persist: persistLogin,
@@ -306,7 +334,17 @@ func (a *app) resume() {
 // view makes the window's interface. It runs once, as the window opens.
 func (a *app) view() {
 	ui.Watch(a.selected.Get, func(id, _ int64) { a.loadCurrent(id) })
-	ui.Watch(a.scope.Get, func(_, _ string) { a.reloadEntries() })
+	ui.Watch(a.scope.Get, func(_, _ string) {
+		a.query.Set("") // clears the search, which reloads the list itself
+		a.reloadEntries()
+	})
+	ui.Watch(a.query.Get, a.onQuery)
+	// The add-feed dialog stays put while its work is going on.
+	ui.Watch(a.addingFeed.Get, func(on, _ bool) {
+		if !on && a.addBusy.Peek() {
+			a.addingFeed.Set(true)
+		}
+	})
 	ui.Shortcut(0, ui.KeyM, a.toggleRead)
 	ui.Shortcut(0, ui.KeyS, a.toggleStarred)
 	ui.Show(func() bool { return !a.configured.Get() }, func() {
@@ -316,32 +354,45 @@ func (a *app) view() {
 	})
 }
 
-// menu is the application menu. The items after this stage enable and
-// fill it.
-func menu() *mygo.Menu {
+// menu is the application menu: reading views, manual refresh,
+// subscriptions and OPML. The settings wait for P11.
+func menu(a *app) *mygo.Menu {
+	item := func(label, accel string, fn func()) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Accelerator: accel,
+			Click: func(*mygo.MenuItem, *mygo.Window) { fn() }}
+	}
+	scope := func(view string) func() {
+		return func() { a.update(func() { a.scope.Set(view) }) }
+	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "文件", Submenu: []*mygo.MenuItem{
+			item("添加订阅…", "CmdOrCtrl+N", a.openAddFeed),
+			item("导入订阅（OPML）…", "", a.importOPML),
+			item("导出订阅（OPML）…", "", a.exportOPML),
+			mygo.Separator(),
 			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Disabled: true},
 			mygo.Separator(),
 			{Role: mygo.RoleQuit},
 		}},
 		{Label: "查看", Submenu: []*mygo.MenuItem{
-			{Label: "全部文章", Accelerator: "CmdOrCtrl+1", Disabled: true},
-			{Label: "未读", Accelerator: "CmdOrCtrl+2", Disabled: true},
-			{Label: "收藏", Accelerator: "CmdOrCtrl+3", Disabled: true},
+			item("全部文章", "CmdOrCtrl+1", scope("all")),
+			item("未读", "CmdOrCtrl+2", scope("unread")),
+			item("收藏", "CmdOrCtrl+3", scope("starred")),
 			mygo.Separator(),
-			{Label: "刷新", Accelerator: "CmdOrCtrl+R", Disabled: true},
+			item("刷新", "CmdOrCtrl+R", a.refreshAll),
 		}},
 		{Role: mygo.RoleWindowMenu},
 		{Label: "帮助", Submenu: []*mygo.MenuItem{
-			{Label: "Miniflux 文档", Disabled: true},
+			{Label: "Miniflux 文档", Click: func(*mygo.MenuItem, *mygo.Window) {
+				_ = mygo.Shell.OpenExternal("https://miniflux.app/docs/")
+			}},
 		}},
 	})
 }
 
 func main() {
 	a := newApp()
-	mygo.App.SetMenu(menu())
+	mygo.App.SetMenu(menu(a))
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Miniflux",

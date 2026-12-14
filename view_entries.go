@@ -32,6 +32,7 @@ func (a *app) entryList() {
 			ui.Spacer()
 			ui.Text(func() string { return fmt.Sprintf("%d 篇", len(a.entries.Get())) }).Style(small)
 		})
+		a.toolbar()
 		ui.Show(func() bool { return a.loading.Get() }, func() {
 			ui.Row().Style(s.Padding(0, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Spinner()
@@ -42,7 +43,12 @@ func (a *app) entryList() {
 			ui.Text(a.loadErr).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.Danger), s.Padding(0, 14)))
 		})
 		ui.Show(func() bool { return len(a.entries.Get()) == 0 }, func() {
-			placeholder("这里还没有文章")
+			placeholder(func() string {
+				if a.searching.Get() != "" {
+					return "没有匹配的文章"
+				}
+				return "这里还没有文章"
+			})
 		}, func() {
 			ui.List(a.entries, func(e store.Entry) int64 { return e.ID }, a.entryRow).
 				Select(a.selected).
@@ -75,6 +81,9 @@ func (a *app) entryRow(e store.Entry, _ ui.ListRow) {
 
 // listTitle names the view the list shows.
 func (a *app) listTitle() string {
+	if q := a.searching.Get(); q != "" {
+		return "搜索：" + q
+	}
 	v := a.scope.Get()
 	switch v {
 	case "all":

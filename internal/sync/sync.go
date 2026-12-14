@@ -19,14 +19,10 @@ type Result struct {
 	TotalUnread int
 }
 
-// Bootstrap fills the store with the categories, the feeds and the first
-// page of unread entries of the user: what the window shows as it opens.
-func Bootstrap(ctx context.Context, c *minifluxapi.Client, s *store.Store, pageSize int) (Result, error) {
+// structure writes the categories and the feeds with their unread counts,
+// and returns how many of each it wrote and the server's unread total.
+func structure(ctx context.Context, c *minifluxapi.Client, s *store.Store) (Result, error) {
 	var r Result
-	if pageSize <= 0 {
-		pageSize = 100
-	}
-
 	categories, err := c.Categories(ctx)
 	if err != nil {
 		return r, fmt.Errorf("categories: %w", err)
@@ -73,6 +69,19 @@ func Bootstrap(ctx context.Context, c *minifluxapi.Client, s *store.Store, pageS
 		return r, err
 	}
 	r.Feeds = len(list)
+	return r, nil
+}
+
+// Bootstrap fills the store with the categories, the feeds and the first
+// page of unread entries of the user: what the window shows as it opens.
+func Bootstrap(ctx context.Context, c *minifluxapi.Client, s *store.Store, pageSize int) (Result, error) {
+	if pageSize <= 0 {
+		pageSize = 100
+	}
+	r, err := structure(ctx, c, s)
+	if err != nil {
+		return r, err
+	}
 
 	set, err := c.Entries(ctx, &miniflux.Filter{
 		Status:    miniflux.EntryStatusUnread,

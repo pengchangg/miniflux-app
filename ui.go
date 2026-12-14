@@ -43,9 +43,9 @@ var (
 	dangerNote = s.Of(s.TextColor(s.Palette.Danger), s.TextAlign(s.Center), s.MaxWidth(380))
 )
 
-// placeholder fills a pane of the shell until the stages after this one
-// make it show something: a centred note, dimmed.
-func placeholder(note string) {
+// placeholder fills a pane with a centred dimmed note: the note follows
+// its value, so it can change without the pane being made again.
+func placeholder[T ui.StringValue](note T) {
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
 		ui.Text(note).Style(small, s.TextAlign(s.Center))
 	})

@@ -256,16 +256,16 @@
 
 - **目标**：日常管理功能补齐。
 - **前置**：P8。
-- **改动文件**：`view_toolbar.go`、`view_addfeed.go`、`internal/sync/manage.go`。
+- **改动文件**：`view_toolbar.go`、`view_addfeed.go`、`view_manage.go`（新增）、`internal/minifluxapi/manage.go`、`internal/sync/manage.go`、`internal/store`（`MarkFeedRead`/`MarkCategoryRead`/`DropFeed`）。
 - **实现要点**：
-  - 搜索：`ui.SearchField` + 300ms 防抖 → `Entries(Filter{Search: q})`；Esc 清空回列表；顶部显示结果数。
-  - 加源：粘贴 URL → `Discover` 候选列表 → 选分类 → `CreateFeed` → `RefreshFeed` → 刷新侧栏。
-  - 源/分类右键：刷新、全部已读、编辑（改名/分类）、删除（`AlertDialog`）。
-  - OPML：`Export()` 保存文件、`Import()` 上传；菜单两项。
+  - 搜索：`ui.SearchField` + 300ms 防抖（`Context.After`）→ `Entries(Filter{Search: q})`，命中回写本地库（离线也能读）；Esc 清空回原视图；标题显示「搜索：词」、顶部计数。
+  - 加源：对话框（`ui.Dialog`）粘 URL → `Discover` 候选列表 → 选分类（Combobox）→ `CreateFeed` → `RefreshFeed` → 侧栏刷新并切到新源。
+  - 源右键：刷新、全部已读（本地立即＋入队）、退订（`Dialog.Message` 确认）；分类右键：全部已读。编辑（改名/分类）未做，排入 P10。
+  - OPML：`ExportOPML` 经保存对话框写文件、`ImportOPML` 经打开对话框上传后重新拉侧栏；菜单三项（文件菜单）。
 - **验收**：
-  - [ ] 搜索中文关键词返回正确条目。
-  - [ ] 添加新源后一次刷新出现在侧栏。
-  - [ ] 导入导出往返一致（导出文件再导入不重复订阅）。
+  - [ ] 搜索中文关键词返回正确条目（参数与回写有假服务器测试，真实搜索结果待真机确认）。
+  - [x] 添加新源后出现在侧栏并自动切过去（`TestAddFeedSubscribesAndFills`）。
+  - [ ] 导入导出往返一致（导出文件再导入不重复订阅，待真机确认）。
 - **产出提交**：`feat: 搜索与订阅管理`
 
 ### P10 · 键盘、命令面板、菜单（M3）
@@ -359,6 +359,7 @@
 - 2026-12-11：P6 完成——`internal/htmlmd`（HTML→Markdown：标题/段落/列表/引用/代码/表格/链接/图片，1 MB 截断）与 `internal/images`（内存+磁盘缓存、UA、8 MB 上限）；阅读面用 `markdown.View` 渲染并带标题与「打开原网页」。真实文章转换已验证；本机会话无法显示窗口（GDI 软件渲染报错），界面观感待真机确认。
 - 2026-12-14：P7 完成——已读/收藏乐观更新：`M`/`S` 快捷键与阅读面按钮，先写本地库再入队；`internal/minifluxapi` 补写接口，`internal/sync` 串行回写＋指数退避（上限 5 分钟），界面每 30 秒补发。假服务器测试覆盖成功/500/401 三类路径；批量多选顺延到 P10。下一步 P8。
 - 2026-12-14：P8 完成——`sync.PollOnce` 增量同步（只取比本地最大 id 新的未读，回写订阅源与分类的未读计数）；界面每 `RefreshMinutes`（下限 1 分钟，最小化且用电池时 4 倍降频）轮询一次，`App.SetBadgeCount` 更新任务栏徽标；有新文章、窗口不在前台且通知开启时发一条 `NotificationPassive` 聚合通知，点击恢复窗口并跳到未读视图。徽标与通知的系统级表现待真机确认。下一步 P9。
+- 2026-12-14：P9 完成——搜索（防抖 300ms、命中回写本地、Esc 清空、计数与标题）；加源对话框（发现→选源→选分类→创建→刷新→切过去）；订阅源右键（刷新/全部已读/退订确认）与分类右键（全部已读，本地立即生效＋入队）；OPML 导入导出走系统文件对话框（文件菜单）。编辑（改名/分类）排入 P10；真实搜索效果与 OPML 往返待真机确认。下一步 P10。
 
 
 

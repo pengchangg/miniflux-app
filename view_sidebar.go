@@ -40,7 +40,18 @@ func (a *app) sidebar() {
 								n := feed.Unread
 								item.Children(func() { ui.Badge(fmt.Sprintf("%d", n)) })
 							}
+							// Right-click a feed for what to do with it.
+							item.ContextMenu(func(m *ui.Menu) {
+								m.Item("刷新该源").OnClick(func() { a.refreshFeed(feed.ID) })
+								m.Item("全部已读").OnClick(func() { a.markFeedRead(feed.ID) })
+								m.Separator()
+								m.Item("退订").Danger().OnClick(func() { a.deleteFeed(feed) })
+							})
 						}
+					}).ContextMenu(func(m *ui.Menu) {
+						// Right-click the section (its title bar) for the
+						// category-wide action.
+						m.Item("分类全部已读").OnClick(func() { a.markCategoryRead(cat.ID) })
 					})
 				}
 			})

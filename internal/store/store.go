@@ -399,6 +399,46 @@ func (s *Store) UpdateCounters(ctx context.Context, feedUnread, categoryUnread m
 	})
 }
 
+// MarkFeedRead marks the unread entries of one feed read, and says how
+// many it changed.
+func (s *Store) MarkFeedRead(ctx context.Context, feedID int64) (int, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE entries SET status = 'read', read_at = ? WHERE feed_id = ? AND status = 'unread'`,
+		now, feedID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// MarkCategoryRead marks the unread entries of every feed in a category
+// read, and says how many it changed.
+func (s *Store) MarkCategoryRead(ctx context.Context, categoryID int64) (int, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE entries SET status = 'read', read_at = ?
+		 WHERE status = 'unread' AND feed_id IN (SELECT id FROM feeds WHERE category_id = ?)`,
+		now, categoryID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// DropFeed removes a feed and its entries from the copy.
+func (s *Store) DropFeed(ctx context.Context, feedID int64) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE feed_id = ?`, feedID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM feeds WHERE id = ?`, feedID)
+		return err
+	})
+}
+
 // Enqueue adds a change to send to the server.
 func (s *Store) Enqueue(ctx context.Context, kind, payload string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
