@@ -52,6 +52,11 @@ type app struct {
 	loading  *ui.Signal[bool]
 	loadErr  *ui.Signal[string]
 
+	// The current entry's audio, and every player opened so far, by URL
+	// (nil for one the system would not open).
+	audio   *ui.Signal[[]string]
+	players map[string]*ui.VideoPlayer
+
 	// The search: the text in the field, the query the list currently
 	// shows, and the timer waiting for a pause in typing (main thread
 	// only). debounce is off in tests, which then search at once.
@@ -111,6 +116,8 @@ func newApp() *app {
 		loading:  ui.NewSignal(false),
 		loadErr:  ui.NewSignal(""),
 
+		audio:      ui.NewSignalFunc[[]string](nil, nil),
+		players:    map[string]*ui.VideoPlayer{},
 		query:      ui.NewSignal(""),
 		searching:  ui.NewSignal(""),
 		debounce:   true,
@@ -279,14 +286,20 @@ func (a *app) reloadEntries() {
 func (a *app) loadCurrent(id int64) {
 	if a.db == nil || id == 0 {
 		a.current.Set(store.Entry{})
+		a.audio.Set(nil)
+		a.closePlayers()
 		return
 	}
 	e, err := a.db.Entry(context.Background(), id)
 	if err != nil {
 		a.current.Set(store.Entry{})
+		a.audio.Set(nil)
+		a.closePlayers()
 		return
 	}
 	a.current.Set(e)
+	a.audio.Set(audioURLs(e))
+	a.closePlayers()
 	// The reader shows Markdown: convert the HTML once, in the background,
 	// and keep it in the copy for the next time.
 	if e.ContentMD == "" && e.ContentHTML != "" {

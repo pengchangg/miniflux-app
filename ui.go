@@ -13,10 +13,14 @@ const (
 	listWidth  = 360
 	listRowH   = 78
 	paneHeader = 52
+
+	// readFont is the face the whole window reads in: Microsoft's own
+	// Chinese UI face, present on every Windows install.
+	readFont = "Microsoft YaHei UI"
 )
 
 var (
-	window = s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
+	window = s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Font(readFont))
 
 	// The three panes of the shell, from the sidebar to the reader.
 	side      = s.Of(s.Width(sideWidth), s.Background(s.Palette.Surface), s.NoShrink(true))
@@ -38,7 +42,7 @@ var (
 
 	// The onboarding screen sits in the middle of the window.
 	onboarding = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Gap(14), s.Padding(32),
-		s.Align(s.Center), s.Justify(s.Center))
+		s.Align(s.Center), s.Justify(s.Center), s.Font(readFont))
 	loginForm  = s.Of(s.Width(380), s.Gap(10))
 	dangerNote = s.Of(s.TextColor(s.Palette.Danger), s.TextAlign(s.Center), s.MaxWidth(380))
 )

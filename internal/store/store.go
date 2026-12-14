@@ -51,6 +51,7 @@ type Entry struct {
 	ContentHTML string
 	ContentMD   string
 	ReadAt      time.Time
+	Enclosures  string // the entry's media URLs, one per line
 }
 
 // Filter chooses the entries a list shows.
@@ -95,7 +96,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 // schemaVersion is the version of the schema below.
-const schemaVersion = 1
+const schemaVersion = 2
 
 // schema is the tables of version 1.
 const schema = `
@@ -127,6 +128,7 @@ CREATE TABLE IF NOT EXISTS entries (
 	content_html TEXT NOT NULL DEFAULT '',
 	content_md TEXT NOT NULL DEFAULT '',
 	read_at TEXT NOT NULL DEFAULT '',
+	enclosures TEXT NOT NULL DEFAULT '',
 	cached_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS entries_status ON entries(status, published_at DESC);
@@ -165,6 +167,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("store: create schema: %w", err)
+	}
+	// A database made by version 1 has no enclosures column yet.
+	if version == 1 {
+		if _, err := tx.ExecContext(ctx,
+			`ALTER TABLE entries ADD COLUMN enclosures TEXT NOT NULL DEFAULT ''`); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("store: add enclosures: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO kv (k, v) VALUES ('schema_version', ?)
@@ -243,16 +253,17 @@ func (s *Store) UpsertEntries(ctx context.Context, entries []Entry) error {
 		for _, e := range entries {
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO entries (id, feed_id, status, starred, title, url, author,
-					published_at, changed_at, content_html, content_md, read_at, cached_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					published_at, changed_at, content_html, content_md, read_at, enclosures, cached_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(id) DO UPDATE SET
 					feed_id = excluded.feed_id, status = excluded.status, starred = excluded.starred,
 					title = excluded.title, url = excluded.url, author = excluded.author,
 					published_at = excluded.published_at, changed_at = excluded.changed_at,
-					content_html = excluded.content_html, cached_at = excluded.cached_at`,
+					content_html = excluded.content_html, enclosures = excluded.enclosures,
+					cached_at = excluded.cached_at`,
 				e.ID, e.FeedID, e.Status, boolInt(e.Starred), e.Title, e.URL, e.Author,
 				rfc3339(e.PublishedAt), rfc3339(e.ChangedAt), e.ContentHTML, e.ContentMD,
-				rfc3339(e.ReadAt), now); err != nil {
+				rfc3339(e.ReadAt), e.Enclosures, now); err != nil {
 				return err
 			}
 		}
@@ -278,7 +289,7 @@ func (s *Store) Entries(ctx context.Context, f Filter) ([]Entry, error) {
 		where = append(where, "starred = 1")
 	}
 	q := `SELECT id, feed_id, status, starred, title, url, author, published_at,
-			changed_at, content_html, content_md, read_at FROM entries`
+			changed_at, content_html, content_md, read_at, enclosures FROM entries`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -310,7 +321,7 @@ func (s *Store) Entries(ctx context.Context, f Filter) ([]Entry, error) {
 func (s *Store) Entry(ctx context.Context, id int64) (Entry, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, feed_id, status, starred, title, url, author, published_at,
-			changed_at, content_html, content_md, read_at FROM entries WHERE id = ?`, id)
+			changed_at, content_html, content_md, read_at, enclosures FROM entries WHERE id = ?`, id)
 	e, err := scanEntry(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Entry{}, ErrNotFound
@@ -504,7 +515,7 @@ func scanEntry(r scanner) (Entry, error) {
 		published, changed, read string
 	)
 	err := r.Scan(&e.ID, &e.FeedID, &e.Status, &starred, &e.Title, &e.URL, &e.Author,
-		&published, &changed, &e.ContentHTML, &e.ContentMD, &read)
+		&published, &changed, &e.ContentHTML, &e.ContentMD, &read, &e.Enclosures)
 	if err != nil {
 		return Entry{}, err
 	}

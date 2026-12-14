@@ -52,7 +52,7 @@ func (a *app) entryList() {
 		}, func() {
 			ui.List(a.entries, func(e store.Entry) int64 { return e.ID }, a.entryRow).
 				Select(a.selected).
-				RowHeight(listRowH).
+				EstimatedRowHeight(listRowH).
 				RowLabel(func(e store.Entry) string { return e.Title }).
 				Label("文章列表").
 				Style(s.Grow(1))

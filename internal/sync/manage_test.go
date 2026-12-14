@@ -18,6 +18,30 @@ func manageClient(t *testing.T, overrides map[string]http.HandlerFunc) *miniflux
 	return c
 }
 
+func TestBootstrapKeepsEnclosures(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	c := manageClient(t, map[string]http.HandlerFunc{
+		"/v1/entries": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, `{"total":1,"entries":[
+				{"id":5,"feed_id":10,"status":"unread","title":"Podcast","url":"https://pod.example.org/5",
+				 "published_at":"2026-12-10T09:00:00Z","content":"<p>ep</p>",
+				 "enclosures":[{"url":"https://cdn.example.org/ep.mp3","mime_type":"audio/mpeg"}]}
+			]}`)
+		},
+	})
+	if _, err := Bootstrap(ctx, c, s, 50); err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.Entry(ctx, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Enclosures != "https://cdn.example.org/ep.mp3" {
+		t.Errorf("Enclosures = %q, want the podcast file", e.Enclosures)
+	}
+}
+
 func TestSearchKeepsHits(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)

@@ -4,6 +4,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	miniflux "miniflux.app/v2/client"
 
@@ -113,6 +114,12 @@ func entryOf(e *miniflux.Entry) store.Entry {
 	if feedID == 0 && e.Feed != nil {
 		feedID = e.Feed.ID
 	}
+	var enclosures []string
+	for _, en := range e.Enclosures {
+		if en != nil && en.URL != "" {
+			enclosures = append(enclosures, en.URL)
+		}
+	}
 	return store.Entry{
 		ID:          e.ID,
 		FeedID:      feedID,
@@ -124,6 +131,7 @@ func entryOf(e *miniflux.Entry) store.Entry {
 		PublishedAt: published,
 		ChangedAt:   e.ChangedAt,
 		ContentHTML: e.Content,
+		Enclosures:  strings.Join(enclosures, "\n"),
 	}
 }
 
