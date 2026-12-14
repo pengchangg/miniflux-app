@@ -164,6 +164,7 @@ func (a *app) open(server, token string) {
 			a.loadErr.Set("")
 			a.reload()
 		})
+		a.startFlusher()
 	})
 }
 
@@ -286,6 +287,8 @@ func (a *app) resume() {
 func (a *app) view() {
 	ui.Watch(a.selected.Get, func(id, _ int64) { a.loadCurrent(id) })
 	ui.Watch(a.scope.Get, func(_, _ string) { a.reloadEntries() })
+	ui.Shortcut(0, ui.KeyM, a.toggleRead)
+	ui.Shortcut(0, ui.KeyS, a.toggleStarred)
 	ui.Show(func() bool { return !a.configured.Get() }, func() {
 		a.onboarding()
 	}, func() {

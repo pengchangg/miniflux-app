@@ -48,6 +48,18 @@ func (a *app) articleHeader(e store.Entry) {
 		ui.Row().Style(row).Children(func() {
 			ui.Text(feedTitle(a, e.FeedID) + " · " + ago(e.PublishedAt)).Style(articleBy)
 			ui.Spacer()
+			ui.Button(func() string {
+				if e.Status == "read" {
+					return "标为未读"
+				}
+				return "标为已读"
+			}).Tooltip("M").OnClick(a.toggleRead)
+			ui.Button(func() string {
+				if e.Starred {
+					return "取消收藏"
+				}
+				return "收藏"
+			}).Tooltip("S").OnClick(a.toggleStarred)
 			ui.Button("打开原网页").Disabled(e.URL == "").OnClick(func() {
 				ui.Current().OpenURL(e.URL)
 			})

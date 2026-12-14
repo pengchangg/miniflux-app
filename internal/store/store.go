@@ -64,9 +64,10 @@ type Filter struct {
 
 // OutboxItem is a change of the client's own, waiting to be sent.
 type OutboxItem struct {
-	ID      int64
-	Kind    string
-	Payload string
+	ID       int64
+	Kind     string
+	Payload  string
+	Attempts int
 }
 
 // ErrNotFound reports an entry the store does not have.
@@ -378,10 +379,10 @@ func (s *Store) Enqueue(ctx context.Context, kind, payload string) error {
 // NextOutbox returns the next change due at now, oldest first.
 func (s *Store) NextOutbox(ctx context.Context, now time.Time) (OutboxItem, bool, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, kind, payload FROM outbox WHERE next_at <= ? ORDER BY id LIMIT 1`,
+		`SELECT id, kind, payload, attempts FROM outbox WHERE next_at <= ? ORDER BY id LIMIT 1`,
 		now.UTC().Format(time.RFC3339))
 	var it OutboxItem
-	err := row.Scan(&it.ID, &it.Kind, &it.Payload)
+	err := row.Scan(&it.ID, &it.Kind, &it.Payload, &it.Attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OutboxItem{}, false, nil
 	}
